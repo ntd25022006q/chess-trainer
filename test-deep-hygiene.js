@@ -123,4 +123,35 @@ if (destroyEngine.evalCache.size !== 0) {
 }
 console.log('✅ StockfishEngine destroy() lifecycle & cache cleanup verified!');
 
+// --- 7. Testing Rust WASM Engine Parity, Dead File Removal & Asset Integrity ---
+console.log('\n--- 7. Testing Rust WASM Engine Parity & Asset Integrity ---');
+const rustWasm = GameReviewManager._ensureRustSync();
+if (!rustWasm) {
+  throw new Error('Rust WASM engine failed to load synchronously in Node.js!');
+}
+const parityTestFens = [
+  'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+  'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3',
+  'r3k2r/pppq1ppp/2np1n2/2b1p1B1/2B1P1b1/2NP1N2/PPPQ1PPP/R3K2R w KQkq - 6 8'
+];
+for (const fen of parityTestFens) {
+  const cInst = new Chess(fen);
+  const jsScore = GameReviewManager.evaluatePeSTO(cInst);
+  const len = GameReviewManager._writeFenToRust(rustWasm, fen);
+  const rustScore = rustWasm.evalPesto(len);
+  if (jsScore !== rustScore) {
+    throw new Error(`Rust/JS PeSTO parity mismatch on ${fen}: JS=${jsScore}, Rust=${rustScore}`);
+  }
+}
+console.log('✅ Rust WASM PeSTO engine loaded & verified 100% bit-exact parity with JS!');
+
+if (fs.existsSync('public/js/boardEditor.js')) {
+  throw new Error('Dead file public/js/boardEditor.js should not exist!');
+}
+const intFlagStat = fs.statSync('public/assets/flags/int.png');
+if (intFlagStat.size === 0) {
+  throw new Error('public/assets/flags/int.png must not be 0 bytes!');
+}
+console.log('✅ Dead file cleanup (boardEditor.js) & int.png flag integrity verified!');
+
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

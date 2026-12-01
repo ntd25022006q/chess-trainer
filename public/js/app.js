@@ -1,11 +1,11 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.2';
-import { ChessBoardUI } from './board.js?v=10.2';
-import { chessAudio } from './audio.js?v=10.2';
-import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.2';
-import { AdvantageChart } from './chart.js?v=10.2';
-import { GameReviewManager } from './gameReview.js?v=10.2';
-import { chessComApi } from './chessComApi.js?v=10.2';
+import { StockfishEngine } from './engine.js?v=10.3';
+import { ChessBoardUI } from './board.js?v=10.3';
+import { chessAudio } from './audio.js?v=10.3';
+import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.3';
+import { AdvantageChart } from './chart.js?v=10.3';
+import { GameReviewManager } from './gameReview.js?v=10.3';
+import { chessComApi } from './chessComApi.js?v=10.3';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -192,10 +192,8 @@ class ChessTrainerApp {
       this.flipBoard();
     };
 
-    document.getElementById('btnBoardFlipAction')?.addEventListener('click', onFlip);
     document.getElementById('btnFlipBoardOverview')?.addEventListener('click', onFlip);
     document.getElementById('btnFlipBoardWalkthrough')?.addEventListener('click', onFlip);
-    document.getElementById('navBoardFlip')?.addEventListener('click', onFlip);
 
     // Panel sound icons
     const overviewMute = document.getElementById('btnSoundOverview');

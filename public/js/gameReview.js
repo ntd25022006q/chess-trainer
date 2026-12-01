@@ -301,6 +301,98 @@ const PESTO_EG_TABLES = {
 };
 
 export class GameReviewManager {
+  static _rustWasm = null;
+  static _rustInitPromise = null;
+  static _textEncoder = new TextEncoder();
+
+  static _bindRustInstance(instance) {
+    const exp = instance.exports;
+    GameReviewManager._rustWasm = {
+      memory: exp.memory,
+      getIoPtr: exp.get_io_ptr,
+      evalPesto: exp.eval_pesto_from_fen,
+      quiescence: exp.quiescence_from_fen,
+      analyzeBestTwo: exp.analyze_best_two_from_fen
+    };
+    return GameReviewManager._rustWasm;
+  }
+
+  static _ensureRustSync() {
+    if (this._rustWasm) return this._rustWasm;
+    if (typeof process !== 'undefined' && process.versions?.node && typeof process.getBuiltinModule === 'function') {
+      try {
+        const fs = process.getBuiltinModule('fs');
+        const wasmPath = new URL('../engine/chess_pesto.wasm', import.meta.url);
+        if (fs && fs.existsSync(wasmPath)) {
+          const bytes = fs.readFileSync(wasmPath);
+          const mod = new WebAssembly.Module(bytes);
+          const inst = new WebAssembly.Instance(mod);
+          return this._bindRustInstance(inst);
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static async initRustEngine() {
+    if (this._rustWasm) return this._rustWasm;
+    if (this._rustInitPromise) return this._rustInitPromise;
+
+    this._rustInitPromise = (async () => {
+      const syncInst = this._ensureRustSync();
+      if (syncInst) return syncInst;
+      if (typeof fetch === 'function') {
+        try {
+          const res = await fetch('/engine/chess_pesto.wasm');
+          if (!res.ok) return null;
+          const bytes = await res.arrayBuffer();
+          const { instance } = await WebAssembly.instantiate(bytes);
+          return this._bindRustInstance(instance);
+        } catch (_) {
+          return null;
+        }
+      }
+      return null;
+    })();
+    return this._rustInitPromise;
+  }
+
+  static _writeFenToRust(wasm, fen) {
+    const bytes = this._textEncoder.encode(fen);
+    if (bytes.length > 4096) return 0;
+    const ptr = wasm.getIoPtr();
+    new Uint8Array(wasm.memory.buffer, ptr, bytes.length).set(bytes);
+    return bytes.length;
+  }
+
+  static _rustQuiescence(fen, maxDepth = 3) {
+    const wasm = this._ensureRustSync();
+    if (!wasm) return null;
+    const len = this._writeFenToRust(wasm, fen);
+    if (!len) return null;
+    return wasm.quiescence(len, maxDepth);
+  }
+
+  static _rustAnalyzeBestTwo(fen) {
+    const wasm = this._ensureRustSync();
+    if (!wasm) return null;
+    const len = this._writeFenToRust(wasm, fen);
+    if (!len) return null;
+    if (!wasm.analyzeBestTwo(len)) return null;
+    const ptr = wasm.getIoPtr();
+    const view = new DataView(wasm.memory.buffer, ptr, 16);
+    const promoMap = [undefined, undefined, 'n', 'b', 'r', 'q'];
+    const sqName = (idx) => String.fromCharCode(97 + (idx % 8)) + String(8 - Math.floor(idx / 8));
+    return {
+      bestCp: view.getInt32(0, true),
+      secondCp: view.getInt32(4, true),
+      bestFrom: sqName(view.getUint8(8)),
+      bestTo: sqName(view.getUint8(9)),
+      bestPromo: promoMap[view.getUint8(10)],
+      hasSecond: view.getUint8(11) === 1
+    };
+  }
+
   // Ultra-Fast Grandmaster-Level PeSTO Evaluation (<0.05ms)
   static evaluatePeSTO(chess) {
     if (chess.inCheck()) {
@@ -413,6 +505,10 @@ export class GameReviewManager {
   // Authentic Multi-ply Alpha-Beta Quiescence Search with MVV-LVA move ordering
   // Eliminates the Horizon Effect so the engine sees tactical recaptures, checks, and forks!
   static quiescence(chess, alpha, beta, depth = 0, maxDepth = 3) {
+    if (depth === 0 && alpha === -30000 && beta === 30000) {
+      const rsQ = this._rustQuiescence(chess.fen(), maxDepth);
+      if (rsQ !== null) return rsQ;
+    }
     if (chess.isCheckmate()) return chess.turn() === 'w' ? -20000 : 20000;
     if (chess.isDraw()) return 0;
 
@@ -2048,32 +2144,57 @@ export class GameReviewManager {
         bestMoveCandidate = m;
         bestEval = (side === 'w') ? 20 : -20;
       } else {
-        const legalMoves = tempChess.moves({ verbose: true });
-        const scoredMoves = [];
-        for (const lm of legalMoves) {
-          tempChess.move(lm);
-          const testCp = this.evaluatePeSTO(tempChess);
-          tempChess.undo();
-          scoredMoves.push({ move: lm, cp: testCp });
-        }
-        if (side === 'w') {
-          scoredMoves.sort((a, b) => b.cp - a.cp);
+        const rs = this._rustAnalyzeBestTwo(posBeforeM);
+        if (rs) {
+          bestEval = rs.bestCp;
+          const secondBestCp = rs.hasSecond ? rs.secondCp : (side === 'w' ? bestEval - 150 : bestEval + 150);
+          if (m.from === rs.bestFrom && m.to === rs.bestTo && (m.promotion || undefined) === rs.bestPromo) {
+            bestMoveCandidate = m;
+          } else {
+            try {
+              bestMoveCandidate = tempChess.move({ from: rs.bestFrom, to: rs.bestTo, promotion: rs.bestPromo });
+              if (bestMoveCandidate) tempChess.undo();
+            } catch (_) {
+              bestMoveCandidate = { from: rs.bestFrom, to: rs.bestTo, promotion: rs.bestPromo, san: `${rs.bestFrom}${rs.bestTo}` };
+            }
+          }
+          if (rs.hasSecond) {
+            const secondWhiteWin = this.calculateWinChance(secondBestCp);
+            const secondWin = (side === 'w') ? secondWhiteWin : (100 - secondWhiteWin);
+            const topWin = (side === 'w') ? this.calculateWinChance(bestEval) : (100 - this.calculateWinChance(bestEval));
+            const secondDrop = Math.max(0, topWin - secondWin);
+            if (secondDrop >= 6.0 && topWin >= 45 && (m.from === bestMoveCandidate?.from && m.to === bestMoveCandidate?.to)) {
+              isGreat = true;
+            }
+          }
         } else {
-          scoredMoves.sort((a, b) => a.cp - b.cp);
-        }
-        bestMoveCandidate = scoredMoves[0]?.move || null;
-        secondBestCandidate = scoredMoves[1]?.move || null;
-        if (scoredMoves[0]) bestEval = scoredMoves[0].cp;
-        const secondBestCp = scoredMoves[1] ? scoredMoves[1].cp : (side === 'w' ? bestEval - 150 : bestEval + 150);
+          const legalMoves = tempChess.moves({ verbose: true });
+          const scoredMoves = [];
+          for (const lm of legalMoves) {
+            tempChess.move(lm);
+            const testCp = this.evaluatePeSTO(tempChess);
+            tempChess.undo();
+            scoredMoves.push({ move: lm, cp: testCp });
+          }
+          if (side === 'w') {
+            scoredMoves.sort((a, b) => b.cp - a.cp);
+          } else {
+            scoredMoves.sort((a, b) => a.cp - b.cp);
+          }
+          bestMoveCandidate = scoredMoves[0]?.move || null;
+          secondBestCandidate = scoredMoves[1]?.move || null;
+          if (scoredMoves[0]) bestEval = scoredMoves[0].cp;
+          const secondBestCp = scoredMoves[1] ? scoredMoves[1].cp : (side === 'w' ? bestEval - 150 : bestEval + 150);
 
-        // Check if top move is significantly better than second best (Chess.com "Great" definition)
-        if (scoredMoves.length >= 2) {
-          const secondWhiteWin = this.calculateWinChance(secondBestCp);
-          const secondWin = (side === 'w') ? secondWhiteWin : (100 - secondWhiteWin);
-          const topWin = (side === 'w') ? this.calculateWinChance(bestEval) : (100 - this.calculateWinChance(bestEval));
-          const secondDrop = Math.max(0, topWin - secondWin);
-          if (secondDrop >= 6.0 && topWin >= 45 && (m.from === bestMoveCandidate?.from && m.to === bestMoveCandidate?.to)) {
-            isGreat = true;
+          // Check if top move is significantly better than second best (Chess.com "Great" definition)
+          if (scoredMoves.length >= 2) {
+            const secondWhiteWin = this.calculateWinChance(secondBestCp);
+            const secondWin = (side === 'w') ? secondWhiteWin : (100 - secondWhiteWin);
+            const topWin = (side === 'w') ? this.calculateWinChance(bestEval) : (100 - this.calculateWinChance(bestEval));
+            const secondDrop = Math.max(0, topWin - secondWin);
+            if (secondDrop >= 6.0 && topWin >= 45 && (m.from === bestMoveCandidate?.from && m.to === bestMoveCandidate?.to)) {
+              isGreat = true;
+            }
           }
         }
       }
@@ -2321,4 +2442,8 @@ export class GameReviewManager {
       moveCommentaries
     };
   }
+}
+
+if (typeof window !== 'undefined') {
+  GameReviewManager.initRustEngine();
 }

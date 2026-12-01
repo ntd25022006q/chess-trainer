@@ -102,7 +102,8 @@ async function fetchChessComPub(endpointPath, ttlMs = 120000, asText = false) {
     headers: {
       'User-Agent': 'ChessTrainerBot/2.0 (DeepChessPro; contact: admin@chess-trainer.local)',
       'Accept': asText ? 'text/plain, application/x-chess-pgn, */*' : 'application/json'
-    }
+    },
+    signal: AbortSignal.timeout(10000)
   });
 
   if (!response.ok) {
@@ -396,7 +397,8 @@ async function resolveCountryIso(username, existingCode, existingName) {
   if (!username) return 'UN';
   try {
     const pRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username.toLowerCase().trim())}`, {
-      headers: { 'User-Agent': 'ChessTrainerBot/2.0' }
+      headers: { 'User-Agent': 'ChessTrainerBot/2.0' },
+      signal: AbortSignal.timeout(8000)
     });
     if (pRes.ok) {
       const pData = await pRes.json();
@@ -441,7 +443,8 @@ app.post('/api/import-game', async (req, res) => {
       }
       const gameId = match[1];
       const lichessRes = await fetch(`https://lichess.org/game/export/${gameId}`, {
-        headers: { 'User-Agent': 'DeepChessPro/2.0' }
+        headers: { 'User-Agent': 'DeepChessPro/2.0' },
+        signal: AbortSignal.timeout(10000)
       });
       if (!lichessRes.ok) {
         return res.status(400).json({ error: `Lichess trả về mã lỗi: ${lichessRes.status}` });
@@ -538,7 +541,8 @@ app.post('/api/import-game', async (req, res) => {
 
       // Query Chess.com callback to find players, avatars, titles, and date
       const cbRes = await fetch(`https://www.chess.com/callback/live/game/${gameId}`, {
-        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+        headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+        signal: AbortSignal.timeout(10000)
       });
 
       if (!cbRes.ok) {
@@ -628,7 +632,8 @@ app.post('/api/import-game', async (req, res) => {
 
         try {
           const archiveRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(p.toLowerCase())}/games/${year}/${month}`, {
-            headers: { 'User-Agent': 'ChessTrainerBot/1.0' }
+            headers: { 'User-Agent': 'ChessTrainerBot/1.0' },
+            signal: AbortSignal.timeout(10000)
           });
 
           if (archiveRes.ok) {
@@ -748,8 +753,13 @@ app.get('/api/proxy-image', async (req, res) => {
   const imgUrl = req.query.url;
   if (!imgUrl) return res.redirect('/assets/default-user.svg');
   try {
+    const parsedUrl = new URL(imgUrl);
+    if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+      return res.redirect('/assets/default-user.svg');
+    }
     const response = await fetch(imgUrl, {
-      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' },
+      signal: AbortSignal.timeout(8000)
     });
     if (!response.ok) return res.redirect('/assets/default-user.svg');
     const contentType = response.headers.get('content-type') || 'image/jpeg';
