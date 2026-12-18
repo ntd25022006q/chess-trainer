@@ -371,6 +371,88 @@ app.get('/api/chesscom/puzzle/random', async (req, res) => {
   }
 });
 
+// 6. Realtime Chess.com Sync Endpoints (Latest Live Game Pull + SSE Status Stream)
+app.get('/api/chesscom/realtime/latest/:username', async (req, res) => {
+  try {
+    const cleanUser = req.params.username.toLowerCase().trim();
+    if (!/^[a-z0-9_-]{2,40}$/.test(cleanUser)) {
+      return res.status(400).json({ error: 'Tên kỳ thủ không hợp lệ' });
+    }
+    const archivesData = await fetchChessComPub(`player/${encodeURIComponent(cleanUser)}/games/archives`, 15000);
+    const archives = archivesData?.archives || [];
+    if (archives.length === 0) {
+      return res.status(404).json({ error: `Không tìm thấy kho lưu trữ ván đấu cho ${cleanUser}` });
+    }
+    const latestUrl = archives[archives.length - 1];
+    const pubPath = latestUrl.replace('https://api.chess.com/pub/', '');
+    const monthData = await fetchChessComPub(pubPath, 15000);
+    const games = (monthData?.games || []).filter(g => g.pgn);
+    if (games.length === 0) {
+      return res.status(404).json({ error: `Không có ván đấu nào trong tháng gần nhất của ${cleanUser}` });
+    }
+    const latest = games[games.length - 1];
+    const gameIdMatch = latest.url ? latest.url.match(/\/game\/(?:live|daily)\/(\d+)/) : null;
+    return res.json({
+      ok: true,
+      username: cleanUser,
+      fetchedAt: new Date().toISOString(),
+      game: {
+        gameId: gameIdMatch ? gameIdMatch[1] : null,
+        url: latest.url,
+        timeClass: latest.time_class || 'blitz',
+        timeControl: latest.time_control || '',
+        endTime: latest.end_time || null,
+        white: {
+          username: latest.white?.username || 'White',
+          rating: latest.white?.rating || 1500,
+          result: latest.white?.result || ''
+        },
+        black: {
+          username: latest.black?.username || 'Black',
+          rating: latest.black?.rating || 1500,
+          result: latest.black?.result || ''
+        }
+      }
+    });
+  } catch (err) {
+    return res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+app.get('/api/chesscom/realtime/stream', async (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (eventName, payload) => {
+    try {
+      res.write(`event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`);
+    } catch (_) {}
+  };
+
+  let dailyPuzzle = null;
+  try {
+    const pz = await fetchChessComPub('puzzle', 300000);
+    if (pz?.title) dailyPuzzle = { title: pz.title, url: pz.url };
+  } catch (_) {}
+
+  sendEvent('connected', {
+    status: 'ok',
+    engine: 'Stockfish 19 NNUE + Rust WASM',
+    dailyPuzzle,
+    timestamp: new Date().toISOString()
+  });
+
+  const heartbeat = setInterval(() => {
+    sendEvent('heartbeat', { status: 'ok', timestamp: new Date().toISOString() });
+  }, 25000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+  });
+});
+
 // Country Code ISO Mapping and Resolver
 const COUNTRY_CODE_MAP = {
   'bulgaria': 'BG', 'uzbekistan': 'UZ', 'vietnam': 'VN', 'norway': 'NO',

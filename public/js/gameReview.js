@@ -312,7 +312,8 @@ export class GameReviewManager {
       getIoPtr: exp.get_io_ptr,
       evalPesto: exp.eval_pesto_from_fen,
       quiescence: exp.quiescence_from_fen,
-      analyzeBestTwo: exp.analyze_best_two_from_fen
+      analyzeBestTwo: exp.analyze_best_two_from_fen,
+      analyzeBestTwoTactical: exp.analyze_best_two_tactical_from_fen
     };
     return GameReviewManager._rustWasm;
   }
@@ -373,12 +374,15 @@ export class GameReviewManager {
     return wasm.quiescence(len, maxDepth);
   }
 
-  static _rustAnalyzeBestTwo(fen) {
+  static _rustAnalyzeBestTwo(fen, tacticalDepth = 0) {
     const wasm = this._ensureRustSync();
     if (!wasm) return null;
     const len = this._writeFenToRust(wasm, fen);
     if (!len) return null;
-    if (!wasm.analyzeBestTwo(len)) return null;
+    const ok = tacticalDepth > 0 && wasm.analyzeBestTwoTactical
+      ? wasm.analyzeBestTwoTactical(len, tacticalDepth)
+      : wasm.analyzeBestTwo(len);
+    if (!ok) return null;
     const ptr = wasm.getIoPtr();
     const view = new DataView(wasm.memory.buffer, ptr, 16);
     const promoMap = [undefined, undefined, 'n', 'b', 'r', 'q'];
@@ -745,6 +749,31 @@ export class GameReviewManager {
     return f1 === f2 || r1 === r2 || df === dr;
   }
 
+  // Geometry helper: Check alignment respecting piece movement axis (b=diagonal, r=orthogonal, q=both)
+  static canSliderAlign(pieceType, sq1, sq2) {
+    if (!sq1 || !sq2 || sq1 === sq2) return false;
+    const f1 = sq1.charCodeAt(0) - 97, r1 = parseInt(sq1[1], 10);
+    const f2 = sq2.charCodeAt(0) - 97, r2 = parseInt(sq2[1], 10);
+    const df = Math.abs(f1 - f2);
+    const dr = Math.abs(r1 - r2);
+    if (pieceType === 'b') return df === dr;
+    if (pieceType === 'r') return f1 === f2 || r1 === r2;
+    if (pieceType === 'q') return f1 === f2 || r1 === r2 || df === dr;
+    return false;
+  }
+
+  // Helper: Build a Chess instance with active turn flipped to inspect post-move attacks by movingColor
+  static getFlippedTurnChess(chessAfter, movingColor) {
+    try {
+      const parts = chessAfter.fen().split(' ');
+      parts[1] = movingColor;
+      parts[3] = '-';
+      return new Chess(parts.join(' '));
+    } catch (_) {
+      return null;
+    }
+  }
+
   // Geometry helper: Get list of squares strictly between sq1 and sq2
   static getRayBetween(sq1, sq2) {
     if (!this.areAligned(sq1, sq2)) return null;
@@ -808,7 +837,7 @@ export class GameReviewManager {
 
     // 1. Checkmate
     try {
-      if (chessAfter.in_checkmate && chessAfter.in_checkmate()) {
+      if (chessAfter.isCheckmate && chessAfter.isCheckmate()) {
         return { type: 'checkmate', labelVi: 'Chiếu hết kết thúc ván đấu', labelEn: 'Decisive Checkmate' };
       }
     } catch (_) {}
@@ -818,18 +847,20 @@ export class GameReviewManager {
       return { type: 'promotion', labelVi: 'Phong cấp', labelEn: 'Pawn Promotion' };
     }
 
+    const flippedChess = this.getFlippedTurnChess(chessAfter, movingColor);
+    const attacksFromDest = flippedChess
+      ? flippedChess.moves({ square: move.to, verbose: true })
+      : [];
+
     // 3. Fork / Double Attack
     try {
-      const destSq = move.to;
-      const legalsAfter = chessAfter.moves({ verbose: true });
-      const attacksByMovedPiece = legalsAfter.filter(m => m.from === destSq);
       const targets = [];
-      const isCheck = chessAfter.in_check && chessAfter.in_check();
+      const isCheck = chessAfter.inCheck && chessAfter.inCheck();
       if (isCheck) {
         targets.push({ type: 'k', sq: 'king', val: 20000 });
       }
 
-      attacksByMovedPiece.forEach(atk => {
+      attacksFromDest.forEach(atk => {
         const targetPiece = chessAfter.get(atk.to);
         if (targetPiece && targetPiece.color === oppColor && targetPiece.type !== 'k') {
           if (!targets.some(t => t.sq === atk.to)) {
@@ -860,7 +891,7 @@ export class GameReviewManager {
     try {
       if (['b', 'r', 'q'].includes(move.piece)) {
         const enemyKingSq = this.findKingSquare(chessAfter, oppColor);
-        if (enemyKingSq && this.areAligned(move.to, enemyKingSq)) {
+        if (enemyKingSq && this.canSliderAlign(move.piece, move.to, enemyKingSq)) {
           const ray = this.getRayBetween(move.to, enemyKingSq);
           if (ray && ray.length > 0) {
             const piecesOnRay = ray.map(sq => chessAfter.get(sq)).filter(Boolean);
@@ -880,10 +911,13 @@ export class GameReviewManager {
     // 5. Discovered Attack / Discovered Check
     try {
       const fromSq = move.from;
-      const isCheck = chessAfter.in_check && chessAfter.in_check();
+      const isCheck = chessAfter.inCheck && chessAfter.inCheck();
       const friendlySliders = this.findFriendlySliders(chessBefore, movingColor);
       for (const slider of friendlySliders) {
-        if (slider.sq !== move.to && this.areAligned(slider.sq, fromSq)) {
+        if (slider.sq !== move.to && this.canSliderAlign(slider.type, slider.sq, fromSq)) {
+          const betweenSliderAndVacated = this.getRayBetween(slider.sq, fromSq);
+          const clearToVacated = betweenSliderAndVacated && betweenSliderAndVacated.every(sq => !chessAfter.get(sq));
+          if (!clearToVacated) continue;
           const ray = this.getRayBeyond(slider.sq, fromSq);
           if (ray) {
             const firstPieceBeyond = ray.map(sq => chessAfter.get(sq)).filter(Boolean)[0];
@@ -928,7 +962,7 @@ export class GameReviewManager {
         const destSq = move.to;
         const enemyKingSq = this.findKingSquare(chessAfter, oppColor);
         // Case A: Front piece is King (in check)
-        if (enemyKingSq && this.areAligned(destSq, enemyKingSq)) {
+        if (enemyKingSq && this.canSliderAlign(move.piece, destSq, enemyKingSq)) {
           const rayBetween = this.getRayBetween(destSq, enemyKingSq);
           const isDirectAttackOnKing = rayBetween && rayBetween.every(sq => !chessAfter.get(sq));
           if (isDirectAttackOnKing) {
@@ -948,12 +982,10 @@ export class GameReviewManager {
           }
         }
         // Case B: Front piece is Queen or Rook
-        const legalsAfter = chessAfter.moves({ verbose: true });
-        const attacks = legalsAfter.filter(m => m.from === destSq);
-        for (const atk of attacks) {
+        for (const atk of attacksFromDest) {
           const frontTarget = chessAfter.get(atk.to);
           if (frontTarget && frontTarget.color === oppColor && PIECE_VALS[frontTarget.type] >= 500) {
-            if (this.areAligned(destSq, atk.to)) {
+            if (this.canSliderAlign(move.piece, destSq, atk.to)) {
               const rayBeyond = this.getRayBeyond(destSq, atk.to);
               if (rayBeyond) {
                 const pieceBeyond = rayBeyond.map(sq => chessAfter.get(sq)).filter(Boolean)[0];
@@ -975,12 +1007,10 @@ export class GameReviewManager {
 
     // 8. Trapped Piece Detection (Bẫy quân)
     try {
-      const legalsAfter = chessAfter.moves({ verbose: true });
-      const attacksByMovedPiece = legalsAfter.filter(m => m.from === move.to);
-      for (const atk of attacksByMovedPiece) {
+      for (const atk of attacksFromDest) {
         const victim = chessAfter.get(atk.to);
         if (victim && victim.color === oppColor && PIECE_VALS[victim.type] >= 300 && victim.type !== 'k') {
-          const oppMoves = chessAfter.moves({ verbose: true }).filter(om => om.from === atk.to);
+          const oppMoves = chessAfter.moves({ square: atk.to, verbose: true });
           if (oppMoves.length > 0) {
             const hasSafeEscape = oppMoves.some(om => {
               const cap = chessAfter.get(om.to);
@@ -1017,7 +1047,7 @@ export class GameReviewManager {
           }
         }
         if (blockedPawnsCount >= 2) {
-          const isCheck = chessAfter.in_check && chessAfter.in_check();
+          const isCheck = chessAfter.inCheck && chessAfter.inCheck();
           if (move.to[1] === oppBackRank || isCheck) {
             return {
               type: 'back_rank_threat',
@@ -1605,7 +1635,7 @@ export class GameReviewManager {
       if (i === totalMoves) {
         try {
           const lastPos = new Chess(fens[i]);
-          if (lastPos.in_checkmate()) {
+          if (lastPos.isCheckmate()) {
             const sideMated = lastPos.turn(); // 'w' or 'b'
             sfResults.push({
               scoreWhite: sideMated === 'b' ? 30000 : -30000,
@@ -1629,13 +1659,20 @@ export class GameReviewManager {
         const bookMoves = this.getBookMoves(fens[i]);
         const bestBook = bookMoves && bookMoves[0] ? bookMoves[0] : null;
         const tmpC = new Chess(fens[i]);
+        let bmObj = null;
+        if (bestBook) {
+          try {
+            bmObj = tmpC.move(bestBook);
+            if (bmObj) tmpC.undo();
+          } catch (_) {}
+        }
         const cp = this.evaluatePeSTO(tmpC);
         const wc = this.calculateWinChance(cp);
         sfResults.push({
           scoreWhite: cp,
           winChance: wc,
-          bestMove: bestBook ? bestBook.from + bestBook.to : null,
-          pv: bestBook ? bestBook.san : '',
+          bestMove: bmObj ? (bmObj.from + bmObj.to + (bmObj.promotion || '')) : null,
+          pv: bestBook || '',
           isMate: false,
           secondBestMove: null,
           secondWinChance: null,
@@ -1891,7 +1928,7 @@ export class GameReviewManager {
       const vi = commentary.vi;
       const en = commentary.en;
 
-      // Best move arrow
+      // Best move arrow (Chess.com 1:1 Parity: Green best move for errors, Orange recapture threat for Brilliant !!)
       const moveArrows = [];
       if (['blunder', 'mistake', 'miss', 'inaccuracy'].includes(classification.type) && bestMoveCandidate) {
         if (bestMoveCandidate.from !== m.from || bestMoveCandidate.to !== m.to) {
@@ -1900,7 +1937,18 @@ export class GameReviewManager {
           moveArrows.push({ from: m.from, to: m.to, color: '#ef4444', opacity: 0.9 });
         }
       } else if (classification.type === 'brilliant') {
-        moveArrows.push({ from: m.from, to: m.to, color: '#06b6d4', opacity: 0.95 });
+        let replyArrowAdded = false;
+        try {
+          const cAfter = new Chess(fens[idx + 1]);
+          const oppReplies = cAfter.moves({ verbose: true }).filter(rm => rm.to === m.to);
+          if (oppReplies.length > 0) {
+            moveArrows.push({ from: oppReplies[0].from, to: m.to, color: '#f59e0b', opacity: 0.92 });
+            replyArrowAdded = true;
+          }
+        } catch (_) {}
+        if (!replyArrowAdded) {
+          moveArrows.push({ from: m.from, to: m.to, color: '#06b6d4', opacity: 0.95 });
+        }
       } else {
         moveArrows.push({ from: m.from, to: m.to, color: '#81b64c', opacity: 0.9 });
       }

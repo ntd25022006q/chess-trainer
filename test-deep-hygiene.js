@@ -1,5 +1,6 @@
 // Comprehensive Deep Code Hygiene, Memory Leak & Edge-Case Stress Test Suite
 import fs from 'fs';
+import http from 'http';
 import { Chess } from './public/lib/chess.js';
 import { GameReviewManager, OPENING_BOOK } from './public/js/gameReview.js';
 import { StockfishEngine } from './public/js/engine.js';
@@ -153,5 +154,98 @@ if (intFlagStat.size === 0) {
   throw new Error('public/assets/flags/int.png must not be 0 bytes!');
 }
 console.log('✅ Dead file cleanup (boardEditor.js) & int.png flag integrity verified!');
+
+// --- 8. Testing Fixed Tactical Motifs, Rust Tactical Evaluator, Mobile Touch UX & Realtime API ---
+console.log('\n--- 8. Testing Tactical Motifs, Rust Tactical WASM, Mobile Touch & Realtime API ---');
+
+// 8a. Knight Fork Detection (Nc7+ attacking King e8 and Rook a8)
+const cForkBefore = new Chess('r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1');
+const cForkAfter = new Chess(cForkBefore.fen());
+const forkMove = cForkAfter.move('Nc7+');
+const forkMotif = GameReviewManager.detectTacticalMotifs(cForkBefore, forkMove, cForkAfter);
+if (!forkMotif || forkMotif.type !== 'fork') {
+  throw new Error(`Expected fork motif on Nc7+, got: ${JSON.stringify(forkMotif)}`);
+}
+console.log('✅ Tactical Fork detection verified (Nc7+ forks e8 King & a8 Rook)!');
+
+// 8b. Pin Slider Axis Guard (Rook diagonally aligned with King must NOT trigger diagonal Pin)
+const cFakePinBefore = new Chess('4k3/3n4/8/1R6/8/8/8/4K3 w - - 0 1');
+const cFakePinAfter = new Chess(cFakePinBefore.fen());
+const fakePinMove = cFakePinAfter.move('Ra5');
+const fakePinMotif = GameReviewManager.detectTacticalMotifs(cFakePinBefore, fakePinMove, cFakePinAfter);
+if (fakePinMotif && fakePinMotif.type === 'pin') {
+  throw new Error(`Rook diagonally aligned with King should NEVER trigger Pin! Got: ${JSON.stringify(fakePinMotif)}`);
+}
+console.log('✅ Pin slider axis guard verified (orthogonal Rook cannot trigger diagonal Pin)!');
+
+// 8c. Checkmate motif via chess.js v1.4 isCheckmate()
+const cMateBefore = new Chess('6k1/5ppp/8/8/8/8/5Q2/4R1K1 w - - 0 1');
+const cMateAfter = new Chess(cMateBefore.fen());
+const mateMove = cMateAfter.move('Re8#');
+const mateMotif = GameReviewManager.detectTacticalMotifs(cMateBefore, mateMove, cMateAfter);
+if (!mateMotif || mateMotif.type !== 'checkmate') {
+  throw new Error(`Expected checkmate motif on Re8#, got: ${JSON.stringify(mateMotif)}`);
+}
+console.log('✅ Checkmate motif detection via chess.js v1.4 isCheckmate() verified!');
+
+// 8d. Rust WASM analyzeBestTwoTactical verification
+const tacRs = GameReviewManager._rustAnalyzeBestTwo('rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3', 2);
+if (!tacRs || !tacRs.bestFrom || !tacRs.bestTo) {
+  throw new Error('Rust WASM analyze_best_two_tactical_from_fen failed!');
+}
+console.log(`✅ Rust WASM tactical 2-best verified: ${tacRs.bestFrom}->${tacRs.bestTo} (${tacRs.bestCp} cp)`);
+
+// 8e. Engine mateInWhite & Mobile Touch UX + CSS checks
+const engineJs = fs.readFileSync('public/js/engine.js', 'utf8');
+const boardJs = fs.readFileSync('public/js/board.js', 'utf8');
+if (!engineJs.includes('mateInWhite: l1.mateInWhite')) {
+  throw new Error('engine.js must propagate mateInWhite in evaluatePositionAsync!');
+}
+if (!boardJs.includes('touchstart') || !boardJs.includes('touchmove') || !boardJs.includes('touchend') || !boardJs.includes('touch-drag-ghost')) {
+  throw new Error('board.js missing mobile touch drag-and-drop handlers!');
+}
+if (!rawCss.includes('.chesscom-top-nav') || !rawCss.includes('.touch-drag-ghost') || !rawCss.includes('.btn-realtime-sync')) {
+  throw new Error('style.css missing mobile responsive .chesscom-top-nav, .touch-drag-ghost, or .btn-realtime-sync rules!');
+}
+console.log('✅ Engine mateInWhite, Mobile Touch Drag-and-Drop & Responsive CSS verified!');
+
+// 8f. Realtime Chess.com API + SSE Stream check
+await new Promise((resolve, reject) => {
+  const req = http.get('http://localhost:7777/api/chesscom/realtime/latest/hikaru', { agent: false }, (res) => {
+    let body = '';
+    res.on('data', c => body += c);
+    res.on('end', () => {
+      if (res.statusCode !== 200) return reject(new Error(`Realtime endpoint returned HTTP ${res.statusCode}: ${body}`));
+      const parsed = JSON.parse(body);
+      if (!parsed.ok || !parsed.game || !parsed.game.url) {
+        return reject(new Error(`Invalid realtime payload: ${body}`));
+      }
+      console.log(`✅ Realtime Chess.com API verified: latest Hikaru game ${parsed.game.gameId} (${parsed.game.white.username} vs ${parsed.game.black.username})`);
+      resolve();
+    });
+  });
+  req.on('error', reject);
+});
+
+await new Promise((resolve, reject) => {
+  const req = http.get('http://localhost:7777/api/chesscom/realtime/stream', { agent: false }, (res) => {
+    if (res.statusCode !== 200 || !String(res.headers['content-type']).includes('text/event-stream')) {
+      req.destroy();
+      return reject(new Error(`SSE endpoint returned invalid status/type: ${res.statusCode}`));
+    }
+    let chunkAcc = '';
+    res.on('data', (chunk) => {
+      chunkAcc += chunk.toString();
+      if (chunkAcc.includes('event: connected')) {
+        console.log('✅ Realtime SSE /api/chesscom/realtime/stream verified!');
+        req.destroy();
+        resolve();
+      }
+    });
+  });
+  req.on('error', (err) => {
+    if (err.code !== 'ECONNRESET') reject(err);
+  });
+});
 
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

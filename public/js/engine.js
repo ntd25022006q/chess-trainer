@@ -138,7 +138,7 @@ export class StockfishEngine {
 
     const wdlMatch = line.match(/\bwdl\s+(\d+)\s+(\d+)\s+(\d+)/);
 
-    // Sigmoid / Stockfish NNUE WDL Win chance calculation (Chess.com model)
+    // Sigmoid / Stockfish NNUE WDL Win chance calculation (Chess.com model, 2-decimal precision)
     let winChance = 50;
     if (isMate) {
       winChance = mateInWhite > 0 ? 100 : 0;
@@ -146,11 +146,11 @@ export class StockfishEngine {
       const wWdl = parseInt(wdlMatch[1], 10);
       const dWdl = parseInt(wdlMatch[2], 10);
       const sideWin = (wWdl + 0.5 * dWdl) / 10;
-      winChance = (this.activeTurn === 'w') ? Math.round(sideWin) : Math.round(100 - sideWin);
-      winChance = Math.max(0, Math.min(100, winChance));
+      const rawWin = (this.activeTurn === 'w') ? sideWin : (100 - sideWin);
+      winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
     } else {
-      winChance = Math.round(50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1));
-      winChance = Math.max(0, Math.min(100, winChance));
+      const rawWin = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1);
+      winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
     }
 
     const depth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
@@ -320,6 +320,7 @@ export class StockfishEngine {
             bestMove: l1.bestMove ?? bm,
             pv: l1.pv ?? '',
             isMate: l1.isMate ?? false,
+            mateInWhite: l1.mateInWhite ?? 0,
             secondBestMove: l2.bestMove ?? null,
             secondWinChance: l2.winChance ?? null,
             secondScoreWhite: l2.scoreWhite ?? null
@@ -359,11 +360,11 @@ export class StockfishEngine {
             const wWdl = parseInt(wdlMatch[1], 10);
             const dWdl = parseInt(wdlMatch[2], 10);
             const sideWin = (wWdl + 0.5 * dWdl) / 10;
-            winChance = (turn === 'w') ? Math.round(sideWin) : Math.round(100 - sideWin);
-            winChance = Math.max(0, Math.min(100, winChance));
+            const rawWin = (turn === 'w') ? sideWin : (100 - sideWin);
+            winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
           } else {
-            winChance = Math.round(50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1));
-            winChance = Math.max(0, Math.min(100, winChance));
+            const rawWin = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1);
+            winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
           }
 
           const pv = pvMatch ? pvMatch[1].trim() : '';
@@ -406,6 +407,7 @@ export class StockfishEngine {
             bestMove: l1.bestMove ?? null,
             pv: l1.pv ?? '',
             isMate: l1.isMate ?? false,
+            mateInWhite: l1.mateInWhite ?? 0,
             secondBestMove: l2.bestMove ?? null,
             secondWinChance: l2.winChance ?? null,
             secondScoreWhite: l2.scoreWhite ?? null

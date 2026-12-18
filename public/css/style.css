@@ -38,6 +38,10 @@
   display: none !important;
 }
 
+html {
+  overflow-x: hidden;
+}
+
 body.dark-theme {
   background-color: var(--bg-primary);
   color: var(--text-main);
@@ -46,6 +50,7 @@ body.dark-theme {
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  overflow-x: hidden;
 }
 
 /* ==================== Authentic Chess.com Clean Top Navigation ==================== */
@@ -160,6 +165,55 @@ body.dark-theme {
 
 .btn-url-analyze:hover {
   background: var(--accent-green-hover);
+}
+
+.btn-realtime-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #262421;
+  color: #d4d4d4;
+  border: 1px solid #3f3b35;
+  border-radius: 4px;
+  padding: 4px 10px;
+  margin-right: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: all 0.15s ease;
+}
+
+.btn-realtime-sync:hover {
+  background: #33302b;
+  color: #ffffff;
+  border-color: #81b64c;
+}
+
+.btn-realtime-sync.syncing {
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.realtime-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #777;
+  display: inline-block;
+  transition: background 0.2s ease;
+}
+
+.btn-realtime-sync.connected .realtime-dot {
+  background: #81b64c;
+  box-shadow: 0 0 0 0 rgba(129, 182, 76, 0.7);
+  animation: livePulse 2s infinite;
+}
+
+@keyframes livePulse {
+  0% { box-shadow: 0 0 0 0 rgba(129, 182, 76, 0.65); }
+  70% { box-shadow: 0 0 0 6px rgba(129, 182, 76, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(129, 182, 76, 0); }
 }
 
 .btn-url-secondary {
@@ -469,6 +523,23 @@ body.dark-theme {
   grid-template-rows: repeat(8, 1fr);
   width: 100%;
   height: 100%;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.touch-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background-size: contain;
+  background-repeat: no-repeat;
+  background-position: center;
+  opacity: 0.92;
+  will-change: transform;
 }
 
 .board-square {
@@ -2051,19 +2122,46 @@ body.dark-theme {
 }
 
 @media (max-width: 860px) {
-  body.dark-theme { height: auto; min-height: 100vh; overflow-y: auto; scroll-behavior: smooth; }
-  .app-container { grid-template-columns: 1fr; height: auto; overflow: visible; padding: 8px; gap: 16px; }
-  .left-section { width: auto; height: auto; min-height: auto; max-height: auto; }
+  :root { --board-size: min(calc(100vw - 68px), 440px); }
+  body.dark-theme {
+    height: auto;
+    min-height: 100vh;
+    overflow-y: auto;
+    scroll-behavior: smooth;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .chesscom-top-nav {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 12px;
+    gap: 8px;
+  }
+  .nav-url-search {
+    order: 2;
+    flex: 1 1 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+  .app-container { grid-template-columns: 1fr; height: auto; overflow: visible; padding: 8px; gap: 14px; }
+  .left-section { width: 100%; height: auto; min-height: auto; max-height: none; align-items: center; }
   .right-section { height: auto; max-height: none; width: 100%; max-width: 520px; margin: 0 auto; }
   .review-panel-container { height: auto; max-height: none; overflow-y: visible; }
-  .board-container { width: min(85vw, 420px); height: min(85vw, 420px); }
-  .eval-bar-wrapper { height: min(85vw, 420px); }
+  .board-container { width: var(--board-size); height: var(--board-size); }
+  .eval-bar-wrapper { height: var(--board-size); }
+  .player-card { width: 100%; max-width: calc(var(--board-size) + 34px); }
+  .btn-playback, .btn-primary-green, .btn-sub-action { min-height: 44px; }
 }
 
 @media (max-width: 580px) {
-  .board-container { width: min(92vw, 340px); height: min(92vw, 340px); }
-  .eval-bar-wrapper { height: min(92vw, 340px); width: 18px; }
-  .top-nav { flex-direction: column; height: auto; padding: 10px; gap: 8px; }
+  :root { --board-size: min(calc(100vw - 56px), 360px); }
+  .chesscom-top-nav { padding: 8px 10px; gap: 6px; }
+  .nav-subpath, .nav-path-separator { display: none; }
+  .nav-url-input { font-size: 11px; }
+  .board-area { gap: 6px; }
+  .board-container { width: var(--board-size); height: var(--board-size); }
+  .eval-bar-wrapper { height: var(--board-size); width: 18px; }
+  .player-card { width: 100%; max-width: calc(var(--board-size) + 24px); padding: 4px; gap: 8px; }
+  .btn-realtime-sync { padding: 4px 8px; }
 }
 
 /* ==================== Authentic Chess.com Improvements ==================== */

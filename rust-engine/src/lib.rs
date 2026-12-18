@@ -951,8 +951,7 @@ pub extern "C" fn quiescence_from_fen(fen_len: usize, max_depth: i32) -> i32 {
     }
 }
 
-#[no_mangle]
-pub extern "C" fn analyze_best_two_from_fen(fen_len: usize) -> i32 {
+fn analyze_best_two_internal(fen_len: usize, q_depth: i32) -> i32 {
     if fen_len == 0 || fen_len > 4096 {
         return 0;
     }
@@ -984,7 +983,11 @@ pub extern "C" fn analyze_best_two_from_fen(fen_len: usize) -> i32 {
             if legal_count < 255 {
                 legal_count += 1;
             }
-            let cp = b.evaluate_pesto();
+            let cp = if q_depth > 0 {
+                b.quiescence(-30000, 30000, 0, q_depth)
+            } else {
+                b.evaluate_pesto()
+            };
             let better_than_best = if !has_best {
                 true
             } else if us == WHITE {
@@ -1040,4 +1043,15 @@ pub extern "C" fn analyze_best_two_from_fen(fen_len: usize) -> i32 {
     }
 
     1
+}
+
+#[no_mangle]
+pub extern "C" fn analyze_best_two_from_fen(fen_len: usize) -> i32 {
+    analyze_best_two_internal(fen_len, 0)
+}
+
+#[no_mangle]
+pub extern "C" fn analyze_best_two_tactical_from_fen(fen_len: usize, q_depth: i32) -> i32 {
+    let depth = if q_depth > 0 { q_depth } else { 2 };
+    analyze_best_two_internal(fen_len, depth)
 }

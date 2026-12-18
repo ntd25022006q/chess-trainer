@@ -1,11 +1,11 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.3';
-import { ChessBoardUI } from './board.js?v=10.3';
-import { chessAudio } from './audio.js?v=10.3';
-import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.3';
-import { AdvantageChart } from './chart.js?v=10.3';
-import { GameReviewManager } from './gameReview.js?v=10.3';
-import { chessComApi } from './chessComApi.js?v=10.3';
+import { StockfishEngine } from './engine.js?v=10.4';
+import { ChessBoardUI } from './board.js?v=10.4';
+import { chessAudio } from './audio.js?v=10.4';
+import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.4';
+import { AdvantageChart } from './chart.js?v=10.4';
+import { GameReviewManager } from './gameReview.js?v=10.4';
+import { chessComApi } from './chessComApi.js?v=10.4';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -87,7 +87,7 @@ class ChessTrainerApp {
       if (data.depth >= 12 || data.isMate) {
         const score = (data.scoreWhite !== undefined) ? data.scoreWhite : 0;
         const sign = score >= 0 ? '+' : '';
-        const evalText = data.isMate ? (score > 0 ? '+#M' : '-#M') : `${sign}${(score / 100).toFixed(2)}`;
+        const evalText = data.isMate ? ((data.mateInWhite > 0 || score > 0) ? '+#M' : '-#M') : `${sign}${(score / 100).toFixed(2)}`;
         const evalTag = document.getElementById('walkthroughEvalPill');
         if (evalTag) {
           evalTag.textContent = evalText;
@@ -96,13 +96,14 @@ class ChessTrainerApp {
 
         const lastMove = this.trialMoves[this.trialMoves.length - 1];
         if (lastMove && !lastMove.isBook && lastMove.classification?.type !== 'book') {
-          const currWinChance = data.winChance || GameReviewManager.calculateWinChance(score);
+          const currWinChance = (data.winChance !== undefined && data.winChance !== null) ? data.winChance : GameReviewManager.calculateWinChance(score);
           const movingSide = lastMove.color || 'w';
           const currWin = (movingSide === 'w') ? currWinChance : (100 - currWinChance);
           const prevWin = lastMove.prevWin || 50;
           const fenBeforeMove = lastMove.prevFen || this.trialBaseFen;
           const isSac = GameReviewManager.isTrueSacrifice(fenBeforeMove, lastMove);
-          const isPlayerBest = data.bestMove ? (lastMove.from + lastMove.to === data.bestMove) : true;
+          const winDrop = Math.max(0, prevWin - currWin);
+          const isPlayerBest = winDrop <= 1.5;
           const sfClassification = GameReviewManager.classifyMove(prevWin, currWin, isSac, false, false, isPlayerBest);
 
           if (sfClassification.type !== lastMove.classification?.type) {
@@ -180,6 +181,59 @@ class ChessTrainerApp {
       analyzeBtn.addEventListener('click', triggerAnalyze);
       urlInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') triggerAnalyze();
+      });
+    }
+
+    // Realtime Chess.com Sync Stream + Live Pull Button
+    const btnRealtimeSync = document.getElementById('btnRealtimeSync');
+    if (typeof EventSource !== 'undefined') {
+      try {
+        this._realtimeStream = new EventSource('/api/chesscom/realtime/stream');
+        this._realtimeStream.addEventListener('connected', () => {
+          btnRealtimeSync?.classList.add('connected');
+        });
+        this._realtimeStream.addEventListener('heartbeat', () => {
+          btnRealtimeSync?.classList.add('connected');
+        });
+        this._realtimeStream.onerror = () => {
+          btnRealtimeSync?.classList.remove('connected');
+        };
+      } catch (_) {}
+    }
+
+    if (btnRealtimeSync) {
+      btnRealtimeSync.addEventListener('click', async () => {
+        const rawInput = urlInput ? urlInput.value.trim() : '';
+        let targetUser = '';
+        if (rawInput && /^[a-zA-Z0-9_-]{2,40}$/.test(rawInput)) {
+          targetUser = rawInput;
+        } else {
+          targetUser = this.currentGame?.players?.white?.username || 'hikaru';
+          if (!/^[a-zA-Z0-9_-]{2,40}$/.test(targetUser) || targetUser === 'White') {
+            targetUser = 'hikaru';
+          }
+        }
+
+        btnRealtimeSync.disabled = true;
+        btnRealtimeSync.classList.add('syncing');
+        try {
+          const res = await fetch(`/api/chesscom/realtime/latest/${encodeURIComponent(targetUser)}`);
+          const payload = await res.json();
+          if (!res.ok || !payload.game?.url) {
+            throw new Error(payload.error || 'Không thể đồng bộ realtime từ Chess.com');
+          }
+          if (urlInput) urlInput.value = payload.game.url;
+          this.showToast(
+            `⚡ Live Chess.com: ${payload.game.white.username} vs ${payload.game.black.username}`,
+            'success'
+          );
+          await this.importFromUrl(payload.game.url);
+        } catch (err) {
+          this.showToast(`Lỗi Live Sync: ${err.message}`, 'error');
+        } finally {
+          btnRealtimeSync.disabled = false;
+          btnRealtimeSync.classList.remove('syncing');
+        }
       });
     }
 
@@ -1241,10 +1295,10 @@ class ChessTrainerApp {
     // 1. Play Sound
     const last = (index > 0 && this.gameMoves) ? this.gameMoves[index - 1] : null;
     if (last) {
-      if (last.san && (last.san.includes('#') || (this.chess && this.chess.in_checkmate && this.chess.in_checkmate()))) {
+      if (last.san && (last.san.includes('#') || (this.chess && this.chess.isCheckmate && this.chess.isCheckmate()))) {
         chessAudio.playCheck();
         setTimeout(() => chessAudio.playGameEnd(), 150);
-      } else if (last.san && (last.san.includes('+') || (this.chess && this.chess.in_check && this.chess.in_check()))) {
+      } else if (last.san && (last.san.includes('+') || (this.chess && this.chess.inCheck && this.chess.inCheck()))) {
         chessAudio.playCheck();
       } else if (last.san === 'O-O' || last.san === 'O-O-O') {
         chessAudio.playCastle();

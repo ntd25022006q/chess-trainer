@@ -463,5 +463,67 @@ export class ChessBoardUI {
       }
       this.draggedPiece = null;
     });
+
+    // Mobile Touch Drag-and-Drop Support (Chess.com mobile parity)
+    this.touchDragFrom = null;
+    this.touchGhost = null;
+
+    const cleanupTouchGhost = () => {
+      if (this.touchGhost) {
+        this.touchGhost.remove();
+        this.touchGhost = null;
+      }
+      this.touchDragFrom = null;
+    };
+
+    this.gridEl.addEventListener('touchstart', (e) => {
+      if (!this.onMoveAttempt || !e.touches || e.touches.length !== 1) return;
+      const pieceEl = e.target.closest('.chess-piece');
+      if (!pieceEl) return;
+      const sq = pieceEl.dataset.square;
+      if (!sq) return;
+
+      this.touchDragFrom = sq;
+      if (this.onSquareSelect) this.onSquareSelect(sq);
+
+      const touch = e.touches[0];
+      const rect = pieceEl.getBoundingClientRect();
+      const ghost = document.createElement('div');
+      ghost.className = 'touch-drag-ghost';
+      ghost.style.width = `${rect.width * 1.15}px`;
+      ghost.style.height = `${rect.height * 1.15}px`;
+      ghost.style.backgroundImage = pieceEl.style.backgroundImage;
+      ghost.style.transform = `translate3d(${touch.clientX - (rect.width * 1.15) / 2}px, ${touch.clientY - (rect.height * 1.15) / 2}px, 0)`;
+      document.body.appendChild(ghost);
+      this.touchGhost = ghost;
+    }, { passive: true });
+
+    this.gridEl.addEventListener('touchmove', (e) => {
+      if (!this.touchDragFrom || !this.touchGhost || !e.touches || e.touches.length !== 1) return;
+      e.preventDefault();
+      const touch = e.touches[0];
+      const w = this.touchGhost.offsetWidth || 56;
+      const h = this.touchGhost.offsetHeight || 56;
+      this.touchGhost.style.transform = `translate3d(${touch.clientX - w / 2}px, ${touch.clientY - h / 2}px, 0)`;
+    }, { passive: false });
+
+    this.gridEl.addEventListener('touchend', (e) => {
+      if (!this.touchDragFrom) return;
+      const fromSq = this.touchDragFrom;
+      const touch = e.changedTouches && e.changedTouches[0];
+      cleanupTouchGhost();
+      if (!touch || !this.onMoveAttempt) return;
+      const hit = document.elementFromPoint(touch.clientX, touch.clientY);
+      const targetEl = hit ? hit.closest('.board-square') : null;
+      const targetSq = targetEl ? targetEl.dataset.square : null;
+      if (targetSq && targetSq !== fromSq) {
+        const isLegal = this.legalDestinations.some(d => d.to === targetSq);
+        if (isLegal) {
+          this.onMoveAttempt(fromSq, targetSq, 'q');
+        }
+      }
+    });
+
+    this.gridEl.addEventListener('touchcancel', cleanupTouchGhost);
   }
 }
