@@ -1445,21 +1445,21 @@ export class GameReviewManager {
       return { type: 'interesting', label: 'Khó nhằn', icon: '!?', colorClass: 'badge-interesting', color: '#a855f7' };
     }
 
-    // 4. Miss (✕): Missed forced mate OR missed crushing winning blow (prevWin >= 72%) while staying >= 42%
+    // 4. Miss (✕): Missed forced mate OR missed crushing winning blow (prevWin >= 70%) while staying >= 40%
     if (missedMate) {
       return { type: 'miss', label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', color: '#ef4444' };
     }
-    if (prevWin >= 72 && winDrop >= 18.0 && currWin >= 42) {
+    if (prevWin >= 70 && winDrop >= 18.0 && currWin >= 40) {
       return { type: 'miss', label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', color: '#ef4444' };
     }
 
-    // 5. Blunder (??): >= 22% win-chance drop (fatal mistake losing winning edge or falling into defeat)
-    if (winDrop >= 22.0) {
+    // 5. Blunder (??): >= 20% win-chance drop (Chess.com Expected Points V2 exact threshold)
+    if (winDrop >= 20.0) {
       return { type: 'blunder', label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', color: '#dc2626' };
     }
 
-    // 6. Mistake (?): 8.5% - 22% drop (significant error but not immediately fatal)
-    if (winDrop >= 8.5) {
+    // 6. Mistake (?): 7.5% - 20% drop (matches Chess.com logistic drops on 173070914266)
+    if (winDrop >= 7.5) {
       return { type: 'mistake', label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', color: '#f97316' };
     }
 
@@ -1482,17 +1482,14 @@ export class GameReviewManager {
     return { type: 'solid', label: 'Tốt', icon: '✓', colorClass: 'badge-solid', color: '#81b64c' };
   }
 
-  // Chess.com Game Rating anchored on match average Elo & Accuracy
-  static calculatePerformanceRating(avgElo, accuracy) {
-    const baseAvg = Number(avgElo) || 1500;
+  // Chess.com Game Rating anchored on each player's own rating & expected accuracy curve
+  static calculatePerformanceRating(playerElo, accuracy) {
+    const elo = Number(playerElo) || 1500;
     const acc = Math.max(0, Math.min(100, parseFloat(accuracy) || 50));
-    let raw;
-    if (acc >= 85) {
-      raw = baseAvg + (acc - 85) * 25;
-    } else {
-      raw = 200 + Math.max(0, baseAvg - 200) * Math.pow(acc / 85, 3.1);
-    }
-    return Math.max(100, Math.min(3600, Math.round(raw / 50) * 50));
+    const expectedAcc = Math.min(96, Math.max(66, 62 + elo * 0.0085));
+    const diff = acc - expectedAcc;
+    const scale = diff >= 0 ? 18 : (elo >= 1800 ? 19 : 25);
+    return Math.max(100, Math.min(3600, Math.round((elo + diff * scale) / 50) * 50));
   }
 
   // Authentic 11-tier breakdown table matching Chess.com UI
@@ -1665,49 +1662,34 @@ export class GameReviewManager {
       fens.push(tempChess.fen());
     }
 
-    // Evaluate ALL positions with Stockfish depth 18 (Chess.com parity — matches CAPS2 engine depth)
-    // We need eval BEFORE each move to know "best available" and AFTER to know "player's result"
-    const SF_DEPTH = metadata.depth || 18;
-    const defaultMaxTime = metadata.maxTimeMs || 110;
-    const sfResults = []; // sfResults[i] = eval for fens[i]
-    const STARTING_FEN_CLEAN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
-
-    // Wait for engine ready (max 10s)
-    if (engine && !engine.isReady) {
-      await new Promise(resolve => {
-        const prevReady = engine.onReadyCallback;
-        engine.onReadyCallback = () => {
-          if (prevReady) prevReady();
-          resolve();
-        };
-        setTimeout(resolve, 10000); // fallback
-      });
+    // Evaluate ALL positions uniformly with Stockfish (no PeSTO mixing into NNUE timeline!)
+    const SF_DEPTH = metadata.depth || 16;
+    const defaultMaxTime = metadata.maxTimeMs || 280;
+    let adaptiveMaxTime = defaultMaxTime;
+    if (totalMoves > 120) {
+      adaptiveMaxTime = Math.min(defaultMaxTime, 140);
+    } else if (totalMoves > 70) {
+      adaptiveMaxTime = Math.min(defaultMaxTime, 200);
     }
 
+    const sfResults = new Array(totalMoves + 1).fill(null);
+    const STARTING_FEN_CLEAN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
+    const evalJobs = [];
+
     for (let i = 0; i <= totalMoves; i++) {
-      if (metadata.isCancelled && metadata.isCancelled()) {
-        if (engine) engine.stop();
-        return null;
-      }
-      if (onProgress) onProgress(i, totalMoves + 1);
-
-      // Cooperative yield every 4 plies to keep UI responsive without adding 8ms * totalMoves idle latency
-      if (i > 0 && i % 4 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
-
       // Instant 0ms shortcut for standard initial starting position
       if (i === 0 && fens[0].startsWith(STARTING_FEN_CLEAN)) {
-        sfResults.push({
+        sfResults[i] = {
           scoreWhite: 25,
-          winChance: 50,
+          winChance: 52.3,
           bestMove: 'e2e4',
           pv: 'e2e4 e7e5',
           isMate: false,
+          mateInWhite: 0,
           secondBestMove: 'd2d4',
-          secondWinChance: 50,
+          secondWinChance: 51.8,
           secondScoreWhite: 20
-        });
+        };
         continue;
       }
 
@@ -1716,8 +1698,8 @@ export class GameReviewManager {
         try {
           const lastPos = new Chess(fens[i]);
           if (lastPos.isCheckmate()) {
-            const sideMated = lastPos.turn(); // 'w' or 'b'
-            sfResults.push({
+            const sideMated = lastPos.turn();
+            sfResults[i] = {
               scoreWhite: sideMated === 'b' ? 30000 : -30000,
               winChance: sideMated === 'b' ? 100 : 0,
               bestMove: null,
@@ -1727,63 +1709,66 @@ export class GameReviewManager {
               secondBestMove: null,
               secondWinChance: null,
               secondScoreWhite: null
-            });
+            };
             continue;
           }
         } catch (_) {}
       }
 
-      // Adaptive depth & time budget for ultra-fast, high-precision review
-      const isBookFen = i <= 12 && this.getBookMoves(fens[i])?.length > 0;
-      if (isBookFen) {
-        const bookMoves = this.getBookMoves(fens[i]);
-        const bestBook = bookMoves && bookMoves[0] ? bookMoves[0] : null;
-        const tmpC = new Chess(fens[i]);
-        let bmObj = null;
-        if (bestBook) {
-          try {
-            bmObj = tmpC.move(bestBook);
-            if (bmObj) tmpC.undo();
-          } catch (_) {}
+      evalJobs.push({ index: i, fen: fens[i], depth: SF_DEPTH, maxTimeMs: adaptiveMaxTime });
+    }
+
+    if (onProgress) onProgress(0, totalMoves + 1);
+
+    if (engine && typeof engine.evaluateBatchAsync === 'function') {
+      const batchOut = await engine.evaluateBatchAsync(
+        evalJobs,
+        metadata.isCancelled,
+        (done, total) => {
+          if (onProgress) onProgress(Math.min(totalMoves + 1, done + 1), totalMoves + 1);
         }
-        const cp = this.evaluatePeSTO(tmpC);
-        const wc = this.calculateWinChance(cp);
-        sfResults.push({
-          scoreWhite: cp,
-          winChance: wc,
-          bestMove: bmObj ? (bmObj.from + bmObj.to + (bmObj.promotion || '')) : null,
-          pv: bestBook || '',
-          isMate: false,
-          secondBestMove: null,
-          secondWinChance: null,
-          secondScoreWhite: null
+      );
+      if (!batchOut || (metadata.isCancelled && metadata.isCancelled())) {
+        if (engine) engine.stop();
+        return null;
+      }
+      evalJobs.forEach((job, jIdx) => {
+        sfResults[job.index] = batchOut[jIdx];
+      });
+    } else {
+      if (engine && !engine.isReady) {
+        await new Promise(resolve => {
+          const prevReady = engine.onReadyCallback;
+          engine.onReadyCallback = () => {
+            if (prevReady) prevReady();
+            resolve();
+          };
+          setTimeout(resolve, 10000);
         });
-        continue;
       }
-
-      const prevResult = i > 0 ? sfResults[i - 1] : null;
-      const isLopsided = prevResult && Math.abs(prevResult.scoreWhite) > 800;
-
-      // Smart adaptive time budgeting based on game length to guarantee high precision without sluggishness
-      let adaptiveMaxTime = defaultMaxTime;
-      if (totalMoves > 120) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 50);
-      } else if (totalMoves > 70) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 75);
+      for (let j = 0; j < evalJobs.length; j++) {
+        if (metadata.isCancelled && metadata.isCancelled()) {
+          if (engine) engine.stop();
+          return null;
+        }
+        const job = evalJobs[j];
+        try {
+          sfResults[job.index] = await engine.evaluatePositionAsync(job.fen, job.depth, job.maxTimeMs);
+        } catch (e) {
+          const tmpC = new Chess(job.fen);
+          const cp = this.evaluatePeSTO(tmpC);
+          sfResults[job.index] = { scoreWhite: cp, winChance: this.calculateWinChance(cp), bestMove: null, pv: '' };
+        }
+        if (onProgress) onProgress(Math.min(totalMoves + 1, j + 2), totalMoves + 1);
       }
+    }
 
-      let posMaxTime = isLopsided ? 35 : adaptiveMaxTime;
-      let posDepth = isLopsided ? 12 : SF_DEPTH;
-
-      try {
-        const result = await engine.evaluatePositionAsync(fens[i], posDepth, posMaxTime);
-        sfResults.push(result);
-      } catch (e) {
-        // Fallback: use PeSTO if engine fails for this position
+    // Ensure zero null holes even if a worker aborted abnormally
+    for (let i = 0; i <= totalMoves; i++) {
+      if (!sfResults[i]) {
         const tmpC = new Chess(fens[i]);
         const cp = this.evaluatePeSTO(tmpC);
-        const wc = this.calculateWinChance(cp);
-        sfResults.push({ scoreWhite: cp, winChance: wc, bestMove: null, pv: '' });
+        sfResults[i] = { scoreWhite: cp, winChance: this.calculateWinChance(cp), bestMove: null, pv: '', isMate: false, mateInWhite: 0, secondBestMove: null, secondWinChance: null, secondScoreWhite: null };
       }
     }
 
@@ -1865,10 +1850,11 @@ export class GameReviewManager {
         else currentBClk = '⊝ 0:00';
       }
 
-      // Book move detection: contiguous opening line until first non-book deviation
+      // Position-aware book move detection: must match real opening tree at fens[idx]
       let isBook = false;
       if (inBook) {
-        if (ply <= 12 && OPENING_BOOK[m.san] !== undefined) {
+        const bookMovesAtFen = this.getBookMoves(fens[idx]);
+        if (ply <= 12 && bookMovesAtFen.includes(m.san)) {
           isBook = true;
         } else {
           inBook = false;
@@ -1918,7 +1904,7 @@ export class GameReviewManager {
       // Chess.com standard: drop between best move and 2nd best move >= 10% in win chance
       let isGreat = false;
       if (!isBook && !isSacrifice && bestMoveCandidate) {
-        if (playerMatchesBest && winDrop <= 2.5 && evalBefore.secondWinChance !== null) {
+        if (playerMatchesBest && winDrop <= 1.5 && evalBefore.secondWinChance !== null) {
           const topWin = (side === 'w') ? evalBefore.winChance : (100 - evalBefore.winChance);
           const secondWin = (side === 'w') ? evalBefore.secondWinChance : (100 - evalBefore.secondWinChance);
           const secondDrop = Math.max(0, topWin - secondWin);
@@ -2101,11 +2087,12 @@ export class GameReviewManager {
       finalWhiteAcc = Number(metadata.accuracies.white).toFixed(1);
       finalBlackAcc = Number(metadata.accuracies.black).toFixed(1);
     } else {
-      // Chess.com CAPS2 uses simple unweighted mean of per-move accuracies
+      // Blend unweighted & harmonic mean to approximate expected-points CAPS2 on unreviewed PGNs
       const calcAcc = (list) => {
         if (!list || list.length === 0) return '80.0';
-        const sum = list.reduce((s, { acc }) => s + acc, 0);
-        return Math.max(5, Math.min(99.5, sum / list.length)).toFixed(1);
+        const mean = list.reduce((s, { acc }) => s + acc, 0) / list.length;
+        const harm = list.length / list.reduce((s, { acc }) => s + 1 / Math.max(acc, 1), 0);
+        return Math.max(5, Math.min(99.5, (mean + harm) / 2)).toFixed(1);
       };
       finalWhiteAcc = calcAcc(accuracies.w);
       finalBlackAcc = calcAcc(accuracies.b);
@@ -2113,14 +2100,13 @@ export class GameReviewManager {
 
     const wRating = (metadata.players?.white?.rating) || 1500;
     const bRating = (metadata.players?.black?.rating) || 1500;
-    const avgElo = (Number(wRating) + Number(bRating)) / 2;
     let perfWhite = (metadata.performanceRating?.white) ? metadata.performanceRating.white : null;
     let perfBlack = (metadata.performanceRating?.black) ? metadata.performanceRating.black : null;
     if (!perfWhite) {
-      perfWhite = this.calculatePerformanceRating(avgElo, finalWhiteAcc);
+      perfWhite = this.calculatePerformanceRating(wRating, finalWhiteAcc);
     }
     if (!perfBlack) {
-      perfBlack = this.calculatePerformanceRating(avgElo, finalBlackAcc);
+      perfBlack = this.calculatePerformanceRating(bRating, finalBlackAcc);
     }
 
     const breakdown = this.buildBreakdown(breakdownCounts);
@@ -2234,10 +2220,11 @@ export class GameReviewManager {
         else currentBClk = '⊝ 0:00';
       }
 
-      // Book move detection: contiguous opening line until first non-book deviation
+      // Position-aware book move detection: must match real opening tree at tempChess.fen()
       let isBook = false;
       if (inBook) {
-        if (ply <= 12 && OPENING_BOOK[m.san] !== undefined) {
+        const bookMovesAtFen = this.getBookMoves(tempChess.fen());
+        if (ply <= 12 && bookMovesAtFen.includes(m.san)) {
           isBook = true;
         } else {
           inBook = false;
@@ -2471,28 +2458,27 @@ export class GameReviewManager {
       finalWhiteAcc = Number(metadata.accuracies.white).toFixed(1);
       finalBlackAcc = Number(metadata.accuracies.black).toFixed(1);
     } else {
-      // Chess.com CAPS2 uses simple unweighted mean of per-move accuracies
       const calcAcc = (list) => {
         if (!list || list.length === 0) return '80.0';
-        const sum = list.reduce((s, { acc }) => s + acc, 0);
-        return Math.max(5, Math.min(99.5, sum / list.length)).toFixed(1);
+        const mean = list.reduce((s, { acc }) => s + acc, 0) / list.length;
+        const harm = list.length / list.reduce((s, { acc }) => s + 1 / Math.max(acc, 1), 0);
+        return Math.max(5, Math.min(99.5, (mean + harm) / 2)).toFixed(1);
       };
       finalWhiteAcc = calcAcc(accuracies.w);
       finalBlackAcc = calcAcc(accuracies.b);
     }
 
-    // Dynamic Estimated Elo / Performance Rating (Chess.com Parity)
+    // Dynamic Estimated Elo / Performance Rating anchored on each player's own rating
     const wRating = (metadata.players && metadata.players.white && metadata.players.white.rating) || 1500;
     const bRating = (metadata.players && metadata.players.black && metadata.players.black.rating) || 1500;
-    const avgElo = (Number(wRating) + Number(bRating)) / 2;
 
     let perfWhite = (metadata.performanceRating && metadata.performanceRating.white) ? metadata.performanceRating.white : null;
     let perfBlack = (metadata.performanceRating && metadata.performanceRating.black) ? metadata.performanceRating.black : null;
     if (!perfWhite) {
-      perfWhite = this.calculatePerformanceRating(avgElo, finalWhiteAcc);
+      perfWhite = this.calculatePerformanceRating(wRating, finalWhiteAcc);
     }
     if (!perfBlack) {
-      perfBlack = this.calculatePerformanceRating(avgElo, finalBlackAcc);
+      perfBlack = this.calculatePerformanceRating(bRating, finalBlackAcc);
     }
 
     // Breakdown & Phase evaluations formatted for Chess.com Review table (All 11 Categories)

@@ -1,9 +1,9 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.8';
-import { ChessBoardUI } from './board.js?v=10.8';
-import { chessAudio } from './audio.js?v=10.8';
-import { AdvantageChart } from './chart.js?v=10.8';
-import { GameReviewManager } from './gameReview.js?v=10.8';
+import { StockfishEngine } from './engine.js?v=10.9';
+import { ChessBoardUI } from './board.js?v=10.9';
+import { chessAudio } from './audio.js?v=10.9';
+import { AdvantageChart } from './chart.js?v=10.9';
+import { GameReviewManager } from './gameReview.js?v=10.9';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -346,7 +346,7 @@ class ChessTrainerApp {
 
     document.getElementById('btnClearSfCache')?.addEventListener('click', () => {
       this._sfReviewCache?.clear();
-      try { localStorage.removeItem('deepchess_sf_cache_v2'); } catch {}
+      try { localStorage.removeItem('deepchess_sf_cache_v3'); } catch {}
       this.showToast('✓ Đã xóa cache phân tích Stockfish 19!', 'success');
     });
 
@@ -1080,7 +1080,7 @@ class ChessTrainerApp {
     const tempChess = pgStartFen ? new Chess(pgStartFen) : new Chess();
     this.historyFens = [tempChess.fen()];
     this.moveReviews = [];
-    const chartEvalPoints = [{ winChance: 52, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
+    const chartEvalPoints = [{ winChance: 50, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
 
     moves.forEach((m, idx) => {
       const ply = idx + 1;
@@ -1250,7 +1250,7 @@ class ChessTrainerApp {
     ]);
 
     if (refined.moveCommentaries && this.moveReviews) {
-      const updatedChartPoints = [{ winChance: 52, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
+      const updatedChartPoints = [{ winChance: 50, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
       this.moveReviews.forEach((rev) => {
         const refinedRev = refined.moveCommentaries[rev.ply];
         if (refinedRev) {
@@ -1837,7 +1837,7 @@ class ChessTrainerApp {
 
   _loadPersistentSfCache(cacheKey) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v2');
+      const raw = localStorage.getItem('deepchess_sf_cache_v3');
       if (!raw) return null;
       const store = JSON.parse(raw);
       return (store && store.items && store.items[cacheKey]) ? store.items[cacheKey] : null;
@@ -1848,7 +1848,7 @@ class ChessTrainerApp {
 
   _savePersistentSfCache(cacheKey, refined) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v2');
+      const raw = localStorage.getItem('deepchess_sf_cache_v3');
       const store = raw ? JSON.parse(raw) : { order: [], items: {} };
       if (!Array.isArray(store.order)) store.order = [];
       if (!store.items || typeof store.items !== 'object') store.items = {};
@@ -1861,7 +1861,7 @@ class ChessTrainerApp {
         const oldest = store.order.shift();
         if (oldest) delete store.items[oldest];
       }
-      localStorage.setItem('deepchess_sf_cache_v2', JSON.stringify(store));
+      localStorage.setItem('deepchess_sf_cache_v3', JSON.stringify(store));
     } catch {}
   }
 
@@ -2488,19 +2488,28 @@ class ChessTrainerApp {
         const baseFen = this.historyFens[this.currentMoveIndex - 1] || this.historyFens[0];
         const prevChess = new Chess(baseFen);
         const movingSide = prevChess.turn();
-        const legals = prevChess.moves({ verbose: true });
-        let bestScore = (movingSide === 'w') ? -999999 : 999999;
-        let bestCandidate = legals[0];
-        for (const lm of legals) {
-          prevChess.move(lm);
-          const score = GameReviewManager.evaluatePeSTO(prevChess);
-          prevChess.undo();
-          if (movingSide === 'w' && score > bestScore) {
-            bestScore = score;
-            bestCandidate = lm;
-          } else if (movingSide === 'b' && score < bestScore) {
-            bestScore = score;
-            bestCandidate = lm;
+        const rsBest = GameReviewManager._rustAnalyzeBestTwo ? GameReviewManager._rustAnalyzeBestTwo(baseFen, 2) : null;
+        let bestCandidate = null;
+        if (rsBest && rsBest.bestFrom && rsBest.bestTo) {
+          try {
+            bestCandidate = prevChess.move({ from: rsBest.bestFrom, to: rsBest.bestTo, promotion: rsBest.bestPromo || undefined });
+          } catch (_) {}
+        }
+        if (!bestCandidate) {
+          const legals = prevChess.moves({ verbose: true });
+          let bestScore = (movingSide === 'w') ? -999999 : 999999;
+          bestCandidate = legals[0];
+          for (const lm of legals) {
+            prevChess.move(lm);
+            const score = GameReviewManager.evaluatePeSTO(prevChess);
+            prevChess.undo();
+            if (movingSide === 'w' && score > bestScore) {
+              bestScore = score;
+              bestCandidate = lm;
+            } else if (movingSide === 'b' && score < bestScore) {
+              bestScore = score;
+              bestCandidate = lm;
+            }
           }
         }
         if (bestCandidate) {

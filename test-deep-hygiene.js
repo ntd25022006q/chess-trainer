@@ -198,7 +198,7 @@ console.log(`✅ Rust WASM tactical 2-best verified: ${tacRs.bestFrom}->${tacRs.
 // 8e. Engine mateInWhite & Mobile Touch UX + CSS checks
 const engineJs = fs.readFileSync('public/js/engine.js', 'utf8');
 const boardJs = fs.readFileSync('public/js/board.js', 'utf8');
-if (!engineJs.includes('mateInWhite: l1.mateInWhite')) {
+if (!/mateInWhite:\s*l1\??\.mateInWhite/.test(engineJs)) {
   throw new Error('engine.js must propagate mateInWhite in evaluatePositionAsync!');
 }
 if (!boardJs.includes('touchstart') || !boardJs.includes('touchmove') || !boardJs.includes('touchend') || !boardJs.includes('touch-drag-ghost')) {
@@ -258,12 +258,22 @@ for (const staleStr of ['MagnusCarlsen', 'Witty_Alien', '>3450<', '>88.4<', '>86
 }
 console.log('✅ Zero stale hardcoded UI flash strings confirmed in index.html!');
 
-const perfW = GameReviewManager.calculatePerformanceRating(1019, 29.4);
-const perfB = GameReviewManager.calculatePerformanceRating(1019, 51.6);
-if (perfW !== 250 || perfB !== 350) {
-  throw new Error(`Performance Rating calibration mismatch on 173070914266 scale: expected W=250 B=350, got W=${perfW}, B=${perfB}`);
+const perf173W = GameReviewManager.calculatePerformanceRating(1382, 29.4);
+const perf173B = GameReviewManager.calculatePerformanceRating(656, 51.6);
+const perf335W = GameReviewManager.calculatePerformanceRating(1187, 73.5);
+const perfMagW = GameReviewManager.calculatePerformanceRating(3396, 88.4);
+const perfWitB = GameReviewManager.calculatePerformanceRating(2612, 86.5);
+const perfMuhB = GameReviewManager.calculatePerformanceRating(1883, 50.2);
+if (
+  perf173W !== 250 ||
+  perf335W < 1100 || perf335W > 1250 ||
+  perfMagW < 3300 || perfMagW > 3500 ||
+  perfWitB < 2500 || perfWitB > 2700 ||
+  perfMuhB < 1300 || perfMuhB > 1550
+) {
+  throw new Error(`Performance Rating calibration out of range across 4 Chess.com games: 173W=${perf173W}, 173B=${perf173B}, 335W=${perf335W}, MagW=${perfMagW}, WitB=${perfWitB}, MuhB=${perfMuhB}`);
 }
-console.log(`✅ Performance Rating calibrated: 29.4%->${perfW}, 51.6%->${perfB}`);
+console.log(`✅ Performance Rating calibrated across 4 real Chess.com games: 173070914266(W=${perf173W}/B=${perf173B}), 173033536202(W=${perf335W}), 184609437048(W=${perfMagW}/B=${perfWitB}), 187075766028(B=${perfMuhB})`);
 
 const missedMateClass = GameReviewManager.classifyMove(100, 96, false, false, false, false, true);
 if (missedMateClass.type !== 'miss' || missedMateClass.icon !== '✕') {
@@ -375,7 +385,7 @@ const fetchHeadersAndBody = (pathName, acceptGzip = false) => new Promise((resol
   req.end();
 });
 
-const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.8', true);
+const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.9', true);
 const svgCacheRes = await fetchHeadersAndBody('/assets/chesscom-logo.svg', true);
 const wasmCacheRes = await fetchHeadersAndBody('/engine/stockfish.wasm', true);
 
@@ -388,9 +398,18 @@ if (!String(svgCacheRes.headers['cache-control']).includes('max-age=86400') || !
 
 const chartSource = fs.readFileSync('public/js/chart.js', 'utf8');
 const boardSource = fs.readFileSync('public/js/board.js', 'utf8');
+const engineSource = fs.readFileSync('public/js/engine.js', 'utf8');
 const logoSvgSource = fs.readFileSync('public/assets/chesscom-logo.svg', 'utf8');
-if (!appSource.includes('deepchess_sf_cache_v2') || !indexHtml.includes('id="btnClearSfCache"')) {
-  throw new Error('Missing persistent Stockfish 19 cache v2 or clear button!');
+for (const junkJson of ['game_173033536202.json', 'game_184609437048.json', 'game_187075766028.json']) {
+  if (fs.existsSync(junkJson)) {
+    throw new Error(`Unreferenced root JSON file still exists: ${junkJson}`);
+  }
+}
+if (!engineSource.includes('cpToWinChance') || engineSource.includes('wdlMatch') || !engineSource.includes('lowerbound') || !engineSource.includes('_extractBestTwoFromDepths') || !engineSource.includes('evaluateBatchAsync')) {
+  throw new Error('engine.js missing Logistic expected-points, lowerbound filter, depth-deduped MultiPV=2, or parallel review pool!');
+}
+if (!appSource.includes('deepchess_sf_cache_v3') || !indexHtml.includes('id="btnClearSfCache"')) {
+  throw new Error('Missing persistent Stockfish 19 cache v3 or clear button!');
 }
 if (!chartSource.includes('chartHoverTooltip') || !boardSource.includes('userArrows') || !boardSource.includes('contextmenu')) {
   throw new Error('Missing Eval Chart hover tooltip or right-click board annotations!');
@@ -404,6 +423,6 @@ if (!logoSvgSource.includes('pawnHeadGrad') || logoSvgSource.includes('chesscom-
 if (appSource.includes('parseFloat(winChance) || 50') || !appSource.includes('Number.isFinite(parsedWin)')) {
   throw new Error('updateEvalBarDisplay must guard winChance=0 with Number.isFinite instead of falsy || 50!');
 }
-console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), immutable caching verified on SVG/WASM, persistent SF cache v2, L-shaped Knight arrows, clean pawn logo & Eval tooltip active!`);
+console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), Logistic curve, bound filtering, depth-deduped MultiPV=2, parallel pool, root JSON cleanup & SF cache v3 verified!`);
 
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

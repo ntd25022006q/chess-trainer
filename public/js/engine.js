@@ -18,8 +18,58 @@ export class StockfishEngine {
     this.pvLines = {};
     // Fast transposition evaluation cache
     this.evalCache = new Map();
+    // Parallel worker pool for fast, deep Game Review analysis
+    this._poolWorkers = [];
+    this._poolReady = false;
+    this._poolInitPromise = null;
 
     this.init();
+  }
+
+  static cpToWinChance(scoreWhite, isMate = false, mateInWhite = 0) {
+    if (isMate) {
+      return mateInWhite > 0 ? 100 : (mateInWhite < 0 ? 0 : 50);
+    }
+    const rawWin = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1);
+    return +Math.max(0, Math.min(100, rawWin)).toFixed(2);
+  }
+
+  static _extractBestTwoFromDepths(linesByDepth, fallbackBestMove = null) {
+    const depths = Object.keys(linesByDepth).map(Number).filter(n => !isNaN(n)).sort((a, b) => b - a);
+    let l1 = null;
+    let bestDepth = -1;
+    for (const d of depths) {
+      if (linesByDepth[d]?.[1]) {
+        l1 = linesByDepth[d][1];
+        bestDepth = d;
+        break;
+      }
+    }
+    const bm = l1?.bestMove || fallbackBestMove || null;
+    let l2 = null;
+    if (bestDepth >= 0 && linesByDepth[bestDepth]?.[2]?.bestMove && linesByDepth[bestDepth][2].bestMove !== bm) {
+      l2 = linesByDepth[bestDepth][2];
+    } else {
+      for (const d of depths) {
+        const cand = linesByDepth[d]?.[2];
+        if (cand && cand.bestMove && cand.bestMove !== bm) {
+          l2 = cand;
+          break;
+        }
+      }
+    }
+    return {
+      scoreWhite: l1?.scoreWhite ?? 0,
+      winChance: l1?.winChance ?? 50,
+      bestMove: bm,
+      pv: l1?.pv ?? '',
+      depth: l1?.depth ?? 0,
+      isMate: l1?.isMate ?? false,
+      mateInWhite: l1?.mateInWhite ?? 0,
+      secondBestMove: l2?.bestMove ?? null,
+      secondWinChance: l2?.winChance ?? null,
+      secondScoreWhite: l2?.scoreWhite ?? null
+    };
   }
 
   init() {
@@ -79,9 +129,10 @@ export class StockfishEngine {
       return;
     }
 
-    // Parse info output: e.g. "info depth 14 seldepth 20 multipv 1 score cp 35 ... pv e2e4 e7e5"
+    // Parse info output: ignore incomplete fail-low/fail-high aspiration bounds
     if (line.startsWith('info') && line.includes('score')) {
       if (!this.isAnalyzing || this.isReviewMode) return; // Skip during review mode
+      if (line.includes('lowerbound') || line.includes('upperbound')) return;
       this.parseInfo(line);
       return;
     }
@@ -136,22 +187,8 @@ export class StockfishEngine {
       mateInWhite = -mateIn;
     }
 
-    const wdlMatch = line.match(/\bwdl\s+(\d+)\s+(\d+)\s+(\d+)/);
-
-    // Sigmoid / Stockfish NNUE WDL Win chance calculation (Chess.com model, 2-decimal precision)
-    let winChance = 50;
-    if (isMate) {
-      winChance = mateInWhite > 0 ? 100 : 0;
-    } else if (wdlMatch) {
-      const wWdl = parseInt(wdlMatch[1], 10);
-      const dWdl = parseInt(wdlMatch[2], 10);
-      const sideWin = (wWdl + 0.5 * dWdl) / 10;
-      const rawWin = (this.activeTurn === 'w') ? sideWin : (100 - sideWin);
-      winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
-    } else {
-      const rawWin = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1);
-      winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
-    }
+    // Chess.com / Lichess logistic Expected Points curve (prevents NNUE WDL saturation at ±3.5)
+    const winChance = StockfishEngine.cpToWinChance(scoreWhite, isMate, mateInWhite);
 
     const depth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
     const nodes = nodesMatch ? parseInt(nodesMatch[1], 10) : 0;
@@ -262,83 +299,92 @@ export class StockfishEngine {
     this.sendCommand(`go depth ${depth} movetime ${moveTime}`);
   }
 
-  // Evaluate a single position via Promise — used for async Game Review (Stockfish depth analysis)
-  // Properly stops any ongoing analysis before starting a new one.
-  // Supports maxTimeMs budget (movetime) for lightning-fast, high-precision evaluations.
-  evaluatePositionAsync(fen, depth = 16, maxTimeMs = 120) {
+  _ensureWorkerReadyBarrier(worker) {
     return new Promise((resolve) => {
-      if (!this.worker) {
-        return resolve({
-          scoreWhite: 0,
-          winChance: 50,
-          bestMove: null,
-          pv: '',
-          isMate: false,
-          secondBestMove: null,
-          secondWinChance: null,
-          secondScoreWhite: null
-        });
-      }
+      if (!worker) return resolve();
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        worker.removeEventListener('message', onReady);
+        resolve();
+      };
+      const onReady = (e) => {
+        if (e.data === 'readyok') finish();
+      };
+      const timer = setTimeout(finish, 4000);
+      worker.addEventListener('message', onReady);
+      worker.postMessage('isready');
+    });
+  }
 
-      // Check transposition evaluation cache with normalized key (instant 0ms response)
+  _evalOnWorker(worker, fen, depth = 15, maxTimeMs = 280, isPoolWorker = false) {
+    return new Promise((resolve) => {
+      const emptyRes = {
+        scoreWhite: 0,
+        winChance: 50,
+        bestMove: null,
+        pv: '',
+        depth: 0,
+        isMate: false,
+        mateInWhite: 0,
+        secondBestMove: null,
+        secondWinChance: null,
+        secondScoreWhite: null
+      };
+      if (!worker) return resolve(emptyRes);
+
       const fenKey = fen.split(' ').slice(0, 4).join(' ');
       if (this.evalCache && this.evalCache.has(fenKey)) {
         return resolve(this.evalCache.get(fenKey));
       }
 
-      const parts = fen.split(' ');
-      const turn = parts[1] || 'w';
-
-      // Stop any current analysis to avoid message collision
-      if (this.isAnalyzing) {
-        this.worker.postMessage('stop');
-        this.isAnalyzing = false;
+      const turn = fen.split(' ')[1] || 'w';
+      if (!isPoolWorker) {
+        if (this.isAnalyzing) {
+          worker.postMessage('stop');
+          this.isAnalyzing = false;
+        }
+        this.isReviewMode = true;
       }
-      // Block handleMessage from interfering during review
-      this.isReviewMode = true;
 
-      const lines = {};
+      const linesByDepth = {};
       let resolved = false;
       let safetyTimer = null;
+
+      const finish = (resObj) => {
+        if (resolved) return;
+        resolved = true;
+        if (safetyTimer) clearTimeout(safetyTimer);
+        worker.removeEventListener('message', tempHandler);
+        if (!isPoolWorker) this.isReviewMode = false;
+        if (this.evalCache && resObj.bestMove) {
+          if (this.evalCache.size >= 1500) {
+            const oldKey = this.evalCache.keys().next().value;
+            if (oldKey) this.evalCache.delete(oldKey);
+          }
+          this.evalCache.set(fenKey, resObj);
+        }
+        resolve(resObj);
+      };
 
       const tempHandler = (e) => {
         const line = e.data;
         if (typeof line !== 'string') return;
 
         if (line.startsWith('bestmove')) {
-          if (resolved) return;
-          resolved = true;
-          if (safetyTimer) clearTimeout(safetyTimer);
-          this.worker.removeEventListener('message', tempHandler);
-          this.isReviewMode = false; // Unblock handleMessage
           const bm = line.split(' ')[1] || null;
-          const l1 = lines[1] || {};
-          const l2 = lines[2] || {};
-          const resObj = {
-            scoreWhite: l1.scoreWhite ?? 0,
-            winChance: l1.winChance ?? 50,
-            bestMove: l1.bestMove ?? bm,
-            pv: l1.pv ?? '',
-            isMate: l1.isMate ?? false,
-            mateInWhite: l1.mateInWhite ?? 0,
-            secondBestMove: l2.bestMove ?? null,
-            secondWinChance: l2.winChance ?? null,
-            secondScoreWhite: l2.scoreWhite ?? null
-          };
-          if (this.evalCache) {
-            if (this.evalCache.size > 1000) {
-              const oldKey = this.evalCache.keys().next().value;
-              if (oldKey) this.evalCache.delete(oldKey);
-            }
-            this.evalCache.set(fenKey, resObj);
-          }
-          resolve(resObj);
+          finish(StockfishEngine._extractBestTwoFromDepths(linesByDepth, bm === '(none)' ? null : bm));
         } else if (line.startsWith('info') && line.includes('score')) {
+          if (line.includes('lowerbound') || line.includes('upperbound')) return;
           const cpMatch = line.match(/\bscore\s+cp\s+(-?\d+)/);
           const mateMatch = line.match(/\bscore\s+mate\s+(-?\d+)/);
           const pvMatch = line.match(/\bpv\s+(.+)$/);
           const mpvMatch = line.match(/\bmultipv\s+(\d+)/);
+          const depthMatch = line.match(/\bdepth\s+(\d+)/);
           const mpvIndex = mpvMatch ? parseInt(mpvMatch[1], 10) : 1;
+          const curDepth = depthMatch ? parseInt(depthMatch[1], 10) : 0;
 
           let score = 0;
           let isMate = false;
@@ -349,26 +395,12 @@ export class StockfishEngine {
 
           const scoreWhite = (turn === 'b') ? -score : score;
           const mateInWhite = (turn === 'b') ? -mateIn : mateIn;
-
-          const wdlMatch = line.match(/\bwdl\s+(\d+)\s+(\d+)\s+(\d+)/);
-
-          let winChance = 50;
-          if (isMate) {
-            winChance = mateInWhite > 0 ? 100 : 0;
-          } else if (wdlMatch) {
-            // Authentic Chess.com Stockfish NNUE WDL formula: win_chance = (W + 0.5 * D) / 1000
-            const wWdl = parseInt(wdlMatch[1], 10);
-            const dWdl = parseInt(wdlMatch[2], 10);
-            const sideWin = (wWdl + 0.5 * dWdl) / 10;
-            const rawWin = (turn === 'w') ? sideWin : (100 - sideWin);
-            winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
-          } else {
-            const rawWin = 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * scoreWhite)) - 1);
-            winChance = +Math.max(0, Math.min(100, rawWin)).toFixed(2);
-          }
+          const winChance = StockfishEngine.cpToWinChance(scoreWhite, isMate, mateInWhite);
 
           const pv = pvMatch ? pvMatch[1].trim() : '';
-          lines[mpvIndex] = {
+          if (!linesByDepth[curDepth]) linesByDepth[curDepth] = {};
+          linesByDepth[curDepth][mpvIndex] = {
+            depth: curDepth,
             scoreWhite,
             isMate,
             mateInWhite,
@@ -379,50 +411,144 @@ export class StockfishEngine {
         }
       };
 
-      this.worker.addEventListener('message', tempHandler);
-      // MultiPV=2 to evaluate both best and 2nd best move (for authentic Chess.com Great move detection)
-      if (this._reviewMultiPv !== 2) {
-        this.worker.postMessage('setoption name MultiPV value 2');
-        this._reviewMultiPv = 2;
-      }
-      this.worker.postMessage(`position fen ${fen}`);
-      if (maxTimeMs) {
-        this.worker.postMessage(`go depth ${depth} movetime ${maxTimeMs}`);
-      } else {
-        this.worker.postMessage(`go depth ${depth}`);
-      }
-
-      // Adaptive safety timeout: 4x maxTime or max 800ms to guarantee zero UI/CDP freeze
-      const timeoutMs = Math.max(800, (maxTimeMs || 60) * 4);
-      safetyTimer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          this.worker.removeEventListener('message', tempHandler);
-          this.isReviewMode = false;
-          const l1 = lines[1] || {};
-          const l2 = lines[2] || {};
-          const resObj = {
-            scoreWhite: l1.scoreWhite ?? 0,
-            winChance: l1.winChance ?? 50,
-            bestMove: l1.bestMove ?? null,
-            pv: l1.pv ?? '',
-            isMate: l1.isMate ?? false,
-            mateInWhite: l1.mateInWhite ?? 0,
-            secondBestMove: l2.bestMove ?? null,
-            secondWinChance: l2.winChance ?? null,
-            secondScoreWhite: l2.scoreWhite ?? null
-          };
-          if (this.evalCache) {
-            if (this.evalCache.size > 1000) {
-              const oldKey = this.evalCache.keys().next().value;
-              if (oldKey) this.evalCache.delete(oldKey);
-            }
-            this.evalCache.set(fenKey, resObj);
+      const startSearch = () => {
+        worker.addEventListener('message', tempHandler);
+        if (isPoolWorker) {
+          if (!worker._mpv2Set) {
+            worker.postMessage('setoption name MultiPV value 2');
+            worker._mpv2Set = true;
           }
-          resolve(resObj);
+        } else if (this._reviewMultiPv !== 2) {
+          worker.postMessage('setoption name MultiPV value 2');
+          this._reviewMultiPv = 2;
         }
-      }, timeoutMs);
+        worker.postMessage(`position fen ${fen}`);
+        if (maxTimeMs) {
+          worker.postMessage(`go depth ${depth} movetime ${maxTimeMs}`);
+        } else {
+          worker.postMessage(`go depth ${depth}`);
+        }
+
+        const timeoutMs = Math.max(1200, (maxTimeMs || 250) * 5);
+        safetyTimer = setTimeout(async () => {
+          if (resolved) return;
+          worker.postMessage('stop');
+          await this._ensureWorkerReadyBarrier(worker);
+          finish(StockfishEngine._extractBestTwoFromDepths(linesByDepth, null));
+        }, timeoutMs);
+      };
+
+      // Barrier guarantees no stale info/bestmove leaks from a previously timed-out search
+      if (!isPoolWorker && worker._needsDrain) {
+        worker._needsDrain = false;
+        worker.postMessage('stop');
+        this._ensureWorkerReadyBarrier(worker).then(startSearch);
+      } else {
+        startSearch();
+      }
     });
+  }
+
+  evaluatePositionAsync(fen, depth = 16, maxTimeMs = 280) {
+    return this._evalOnWorker(this.worker, fen, depth, maxTimeMs, false);
+  }
+
+  async initReviewPool(size = null) {
+    if (this._poolReady && this._poolWorkers.length > 0) return this._poolWorkers;
+    if (this._poolInitPromise) return this._poolInitPromise;
+    if (typeof Worker === 'undefined') return [];
+
+    const hw = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) ? navigator.hardwareConcurrency : 4;
+    const targetCount = size || Math.min(4, Math.max(2, Math.floor(hw / 2)));
+
+    this._poolInitPromise = (async () => {
+      const workers = [];
+      const initOne = () => new Promise((resolve) => {
+        try {
+          const w = new Worker('/engine/stockfish.js');
+          let done = false;
+          const finish = (ok) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            w.removeEventListener('message', onMsg);
+            if (ok) resolve(w);
+            else {
+              try { w.terminate(); } catch (_) {}
+              resolve(null);
+            }
+          };
+          const timer = setTimeout(() => finish(false), 10000);
+          const onMsg = (e) => {
+            if (e.data === 'uciok') {
+              w.postMessage('setoption name Threads value 1');
+              w.postMessage('setoption name Hash value 32');
+              w.postMessage('setoption name MultiPV value 2');
+              w._mpv2Set = true;
+              w.postMessage('isready');
+            } else if (e.data === 'readyok') {
+              finish(true);
+            }
+          };
+          w.addEventListener('message', onMsg);
+          w.onerror = () => finish(false);
+          w.postMessage('uci');
+        } catch (_) {
+          resolve(null);
+        }
+      });
+
+      const created = await Promise.all(Array.from({ length: targetCount }, () => initOne()));
+      for (const w of created) {
+        if (w) workers.push(w);
+      }
+      this._poolWorkers = workers;
+      this._poolReady = workers.length > 0;
+      return workers;
+    })();
+    return this._poolInitPromise;
+  }
+
+  async evaluateBatchAsync(jobs, isCancelled = null, onProgress = null) {
+    const total = jobs.length;
+    const results = new Array(total).fill(null);
+    let doneCount = 0;
+
+    let pool = [];
+    if (typeof Worker !== 'undefined' && total >= 6) {
+      pool = await this.initReviewPool();
+    }
+
+    if (pool.length >= 2) {
+      let nextIdx = 0;
+      const runWorkerLoop = async (worker) => {
+        while (true) {
+          if (isCancelled && isCancelled()) {
+            worker.postMessage('stop');
+            await this._ensureWorkerReadyBarrier(worker);
+            return;
+          }
+          const idx = nextIdx++;
+          if (idx >= total) return;
+          const job = jobs[idx];
+          results[idx] = await this._evalOnWorker(worker, job.fen, job.depth, job.maxTimeMs, true);
+          doneCount++;
+          if (onProgress) onProgress(doneCount, total);
+        }
+      };
+      await Promise.all(pool.map(w => runWorkerLoop(w)));
+      return results;
+    }
+
+    // Single-worker sequential fallback
+    for (let i = 0; i < total; i++) {
+      if (isCancelled && isCancelled()) return null;
+      const job = jobs[i];
+      results[i] = await this.evaluatePositionAsync(job.fen, job.depth, job.maxTimeMs);
+      doneCount++;
+      if (onProgress) onProgress(doneCount, total);
+    }
+    return results;
   }
 
   stop() {
@@ -445,6 +571,14 @@ export class StockfishEngine {
         this.worker.terminate();
       } catch (_) {}
       this.worker = null;
+    }
+    if (this._poolWorkers && this._poolWorkers.length > 0) {
+      for (const w of this._poolWorkers) {
+        try { w.terminate(); } catch (_) {}
+      }
+      this._poolWorkers = [];
+      this._poolReady = false;
+      this._poolInitPromise = null;
     }
     if (this.evalCache) {
       this.evalCache.clear();
