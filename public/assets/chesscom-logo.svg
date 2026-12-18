@@ -1,27 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 44" width="36" height="44">
   <defs>
-    <linearGradient id="chesscom-bg-grad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#88c353"/>
-      <stop offset="100%" stop-color="#699b38"/>
+    <linearGradient id="pawnBodyGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#87c044"/>
+      <stop offset="56%" stop-color="#6ca334"/>
+      <stop offset="100%" stop-color="#4e7921"/>
     </linearGradient>
-    <filter id="pawn-shadow" x="-10%" y="-10%" width="120%" height="130%">
-      <feDropShadow dx="0" dy="1.5" stdDeviation="1" flood-color="#3c5e1c" flood-opacity="0.4"/>
-    </filter>
+    <linearGradient id="pawnHeadGrad" x1="15%" y1="10%" x2="90%" y2="90%">
+      <stop offset="0%" stop-color="#90ca4b"/>
+      <stop offset="55%" stop-color="#6ca334"/>
+      <stop offset="100%" stop-color="#49731e"/>
+    </linearGradient>
+    <linearGradient id="pawnBaseGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#85be42"/>
+      <stop offset="60%" stop-color="#689d31"/>
+      <stop offset="100%" stop-color="#466e1d"/>
+    </linearGradient>
   </defs>
-  <!-- Authentic Chess.com Rounded Green App Badge -->
-  <rect x="2" y="2" width="44" height="44" rx="10" fill="url(#chesscom-bg-grad)"/>
-  <rect x="2" y="42" width="44" height="4" rx="2" fill="#55812b" opacity="0.6"/>
-  <!-- Signature Chess.com Pawn Silhouette -->
-  <g filter="url(#pawn-shadow)">
-    <!-- Pawn Head -->
-    <circle cx="24" cy="14" r="5.5" fill="#ffffff"/>
-    <!-- Pawn Collar -->
-    <path d="M19 20 C19 18.8 29 18.8 29 20 C28 21.5 20 21.5 19 20 Z" fill="#ffffff"/>
-    <!-- Pawn Body & Bell -->
-    <path d="M20.5 21 C18.8 26.5 16.2 30.5 13.5 33.5 L34.5 33.5 C31.8 30.5 29.2 26.5 27.5 21 Z" fill="#ffffff"/>
-    <!-- Pawn Base Pedestal -->
-    <rect x="12" y="33.5" width="24" height="4.5" rx="2" fill="#ffffff"/>
-    <!-- Subtle specular highlight on pawn head -->
-    <path d="M22 10.5 Q24 9.5 25.5 10.5 Q24 11.5 22 10.5" fill="#e8f5d8" opacity="0.8"/>
-  </g>
+  <!-- Authentic Chess.com 3D Green Pawn Silhouette (transparent bg) -->
+  <!-- Base shadow lip -->
+  <ellipse cx="18" cy="40.2" rx="14.5" ry="2.2" fill="#2d4912" opacity="0.45"/>
+  <!-- Pedestal bottom tier -->
+  <path d="M5.2 35.2 C5.2 33.4 7.4 32.5 18 32.5 C28.6 32.5 30.8 33.4 30.8 35.2 L31.8 38.2 C31.8 40.0 29.2 41.2 18 41.2 C6.8 41.2 4.2 40.0 4.2 38.2 Z"
+        fill="url(#pawnBaseGrad)" stroke="#395c16" stroke-width="1.3" stroke-linejoin="round"/>
+  <!-- Sweeping pawn torso -->
+  <path d="M13.2 21.4 C12.8 26.8 10.6 30.2 7.2 33.8 L28.8 33.8 C25.4 30.2 23.2 26.8 22.8 21.4 Z"
+        fill="url(#pawnBodyGrad)" stroke="#395c16" stroke-width="1.3" stroke-linejoin="round"/>
+  <!-- Mid collar ring -->
+  <rect x="9.6" y="18.0" width="16.8" height="3.8" rx="1.9"
+        fill="url(#pawnBaseGrad)" stroke="#395c16" stroke-width="1.2"/>
+  <!-- Pawn head sphere -->
+  <circle cx="18" cy="11.2" r="7.4"
+          fill="url(#pawnHeadGrad)" stroke="#395c16" stroke-width="1.3"/>
+  <!-- Glossy specular highlight matching Chess.com reference -->
+  <ellipse cx="14.9" cy="8.4" rx="2.5" ry="1.45" transform="rotate(-28 14.9 8.4)" fill="#ffffff" opacity="0.95"/>
+  <!-- Crisp subtle left rim highlight on collar & base -->
+  <path d="M7.0 36.2 C9.5 35.3 13.5 35.0 18 35.0" stroke="#a6db67" stroke-width="1.1" stroke-linecap="round" fill="none" opacity="0.65"/>
 </svg>

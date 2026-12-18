@@ -260,8 +260,8 @@ console.log('✅ Zero stale hardcoded UI flash strings confirmed in index.html!'
 
 const perfW = GameReviewManager.calculatePerformanceRating(1019, 29.4);
 const perfB = GameReviewManager.calculatePerformanceRating(1019, 51.6);
-if (perfW !== 250 || perfB <= perfW) {
-  throw new Error(`Performance Rating calibration mismatch on 173070914266 scale: W=${perfW}, B=${perfB}`);
+if (perfW !== 250 || perfB !== 350) {
+  throw new Error(`Performance Rating calibration mismatch on 173070914266 scale: expected W=250 B=350, got W=${perfW}, B=${perfB}`);
 }
 console.log(`✅ Performance Rating calibrated: 29.4%->${perfW}, 51.6%->${perfB}`);
 
@@ -375,7 +375,7 @@ const fetchHeadersAndBody = (pathName, acceptGzip = false) => new Promise((resol
   req.end();
 });
 
-const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.7', true);
+const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.8', true);
 const svgCacheRes = await fetchHeadersAndBody('/assets/chesscom-logo.svg', true);
 const wasmCacheRes = await fetchHeadersAndBody('/engine/stockfish.wasm', true);
 
@@ -388,12 +388,22 @@ if (!String(svgCacheRes.headers['cache-control']).includes('max-age=86400') || !
 
 const chartSource = fs.readFileSync('public/js/chart.js', 'utf8');
 const boardSource = fs.readFileSync('public/js/board.js', 'utf8');
-if (!appSource.includes('deepchess_sf_cache_v1') || !indexHtml.includes('id="btnClearSfCache"')) {
-  throw new Error('Missing persistent Stockfish 19 cache or clear button!');
+const logoSvgSource = fs.readFileSync('public/assets/chesscom-logo.svg', 'utf8');
+if (!appSource.includes('deepchess_sf_cache_v2') || !indexHtml.includes('id="btnClearSfCache"')) {
+  throw new Error('Missing persistent Stockfish 19 cache v2 or clear button!');
 }
 if (!chartSource.includes('chartHoverTooltip') || !boardSource.includes('userArrows') || !boardSource.includes('contextmenu')) {
   throw new Error('Missing Eval Chart hover tooltip or right-click board annotations!');
 }
-console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), immutable caching verified on SVG/WASM, persistent SF cache, Eval tooltip & right-click board annotations active!`);
+if (!boardSource.includes('absDx === 100 && absDy === 200') || boardSource.includes('drawIntermediateDots')) {
+  throw new Error('Board arrows missing L-shaped Knight path or still contain polka dots!');
+}
+if (!logoSvgSource.includes('pawnHeadGrad') || logoSvgSource.includes('chesscom-bg-grad')) {
+  throw new Error('chesscom-logo.svg must use authentic transparent 3D green pawn without square box!');
+}
+if (appSource.includes('parseFloat(winChance) || 50') || !appSource.includes('Number.isFinite(parsedWin)')) {
+  throw new Error('updateEvalBarDisplay must guard winChance=0 with Number.isFinite instead of falsy || 50!');
+}
+console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), immutable caching verified on SVG/WASM, persistent SF cache v2, L-shaped Knight arrows, clean pawn logo & Eval tooltip active!`);
 
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

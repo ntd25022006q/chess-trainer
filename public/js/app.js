@@ -1,9 +1,9 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.7';
-import { ChessBoardUI } from './board.js?v=10.7';
-import { chessAudio } from './audio.js?v=10.7';
-import { AdvantageChart } from './chart.js?v=10.7';
-import { GameReviewManager } from './gameReview.js?v=10.7';
+import { StockfishEngine } from './engine.js?v=10.8';
+import { ChessBoardUI } from './board.js?v=10.8';
+import { chessAudio } from './audio.js?v=10.8';
+import { AdvantageChart } from './chart.js?v=10.8';
+import { GameReviewManager } from './gameReview.js?v=10.8';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -346,7 +346,7 @@ class ChessTrainerApp {
 
     document.getElementById('btnClearSfCache')?.addEventListener('click', () => {
       this._sfReviewCache?.clear();
-      try { localStorage.removeItem('deepchess_sf_cache_v1'); } catch {}
+      try { localStorage.removeItem('deepchess_sf_cache_v2'); } catch {}
       this.showToast('✓ Đã xóa cache phân tích Stockfish 19!', 'success');
     });
 
@@ -943,23 +943,30 @@ class ChessTrainerApp {
       evalFill.style.top = 'auto';
       evalFill.style.bottom = '0';
     }
-    evalFill.style.height = `${winChance}%`;
 
     let isWhiteAdv = false;
     let isBlackAdv = false;
     let displayScore = '0.0';
+    const isMate = !!(evalText && evalText.includes('M'));
 
-    if (evalText && evalText.includes('M')) {
-      const isWhiteMate = evalText.startsWith('+');
+    if (isMate) {
+      const isWhiteMate = !evalText.startsWith('-');
       isWhiteAdv = isWhiteMate;
       isBlackAdv = !isWhiteMate;
-      displayScore = evalText.replace('+', '');
+      displayScore = evalText.replace(/^[+-]?#?/, '') || 'M';
     } else {
       const rawVal = parseFloat(evalText) || 0;
       displayScore = Math.abs(rawVal).toFixed(1);
-      isWhiteAdv = (!evalText.startsWith('-') && rawVal !== 0);
-      isBlackAdv = (evalText.startsWith('-') && rawVal !== 0);
+      isWhiteAdv = (!evalText?.startsWith('-') && rawVal > 0);
+      isBlackAdv = (evalText?.startsWith('-') && rawVal !== 0);
     }
+
+    const parsedWin = parseFloat(winChance);
+    const safeWinChance = Number.isFinite(parsedWin) ? parsedWin : 50;
+    const clampedHeight = isMate
+      ? (isWhiteAdv ? 100 : 0)
+      : Math.max(5, Math.min(95, safeWinChance));
+    evalFill.style.height = `${clampedHeight}%`;
 
     // Advantage label is placed on the side of the player with the advantage
     // If board is normal (White at bottom): White advantage -> Bottom label; Black advantage -> Top label
@@ -1102,12 +1109,8 @@ class ChessTrainerApp {
           if (commentary.threat) {
             moveArrows.push({ from: commentary.threat.from, to: commentary.threat.to, color: '#f59e0b', opacity: 0.9 });
           }
-        } else if (commentary.badgeClass === 'badge-book') {
-          moveArrows.push({ from: m.from, to: m.to, color: '#c29b68', opacity: 0.9 });
         } else if (commentary.badgeClass === 'badge-brilliant') {
           moveArrows.push({ from: m.from, to: m.to, color: '#06b6d4', opacity: 0.95 });
-        } else {
-          moveArrows.push({ from: m.from, to: m.to, color: '#81b64c', opacity: 0.9 });
         }
       }
 
@@ -1534,7 +1537,7 @@ class ChessTrainerApp {
         // Update Left Vertical Evaluation Bar (Smooth Height & Positioned Score Label)
         this.updateEvalBarDisplay(rev.eval, rev.winChance);
 
-        // Overlay arrows (Analysis arrows for ALL moves across entire game)
+        // Overlay arrows (Chess.com parity: only show best-move green arrow on errors or Brilliant threat arrow)
         arrowsToDisplay = rev.arrows;
         if (!arrowsToDisplay || arrowsToDisplay.length === 0) {
           arrowsToDisplay = [];
@@ -1543,16 +1546,6 @@ class ChessTrainerApp {
               arrowsToDisplay.push({ from: rev.bestMove.from, to: rev.bestMove.to, color: '#81b64c', opacity: 0.95 });
             } else if (rev.threat) {
               arrowsToDisplay.push({ from: rev.threat.from, to: rev.threat.to, color: '#ef4444', opacity: 0.9 });
-            }
-          } else {
-            if (last) {
-              let arrowColor = '#81b64c';
-              if (rev.badgeClass === 'badge-great' || rev.badgeClass === 'badge-brilliant') {
-                arrowColor = '#38bdf8';
-              } else if (rev.badgeClass === 'badge-book') {
-                arrowColor = '#c29b68';
-              }
-              arrowsToDisplay.push({ from: last.from, to: last.to, color: arrowColor, opacity: 0.9 });
             }
           }
         }
@@ -1844,7 +1837,7 @@ class ChessTrainerApp {
 
   _loadPersistentSfCache(cacheKey) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v1');
+      const raw = localStorage.getItem('deepchess_sf_cache_v2');
       if (!raw) return null;
       const store = JSON.parse(raw);
       return (store && store.items && store.items[cacheKey]) ? store.items[cacheKey] : null;
@@ -1855,7 +1848,7 @@ class ChessTrainerApp {
 
   _savePersistentSfCache(cacheKey, refined) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v1');
+      const raw = localStorage.getItem('deepchess_sf_cache_v2');
       const store = raw ? JSON.parse(raw) : { order: [], items: {} };
       if (!Array.isArray(store.order)) store.order = [];
       if (!store.items || typeof store.items !== 'object') store.items = {};
@@ -1868,7 +1861,7 @@ class ChessTrainerApp {
         const oldest = store.order.shift();
         if (oldest) delete store.items[oldest];
       }
-      localStorage.setItem('deepchess_sf_cache_v1', JSON.stringify(store));
+      localStorage.setItem('deepchess_sf_cache_v2', JSON.stringify(store));
     } catch {}
   }
 

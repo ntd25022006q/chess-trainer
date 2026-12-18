@@ -334,6 +334,39 @@ export class ChessBoardUI {
   createArrowPath(fromCoord, toCoord, shaftWidth = 16, headSize = 36) {
     const dx = toCoord.x - fromCoord.x;
     const dy = toCoord.y - fromCoord.y;
+    const absDx = Math.abs(dx);
+    const absDy = Math.abs(dy);
+
+    // Authentic Chess.com 90-degree L-shaped arrow for Knight moves (100x200 or 200x100 on 800x800 grid)
+    if ((absDx === 100 && absDy === 200) || (absDx === 200 && absDy === 100)) {
+      const ux1 = absDx === 200 ? Math.sign(dx) : 0;
+      const uy1 = absDy === 200 ? Math.sign(dy) : 0;
+      const ux2 = absDx === 100 ? Math.sign(dx) : 0;
+      const uy2 = absDy === 100 ? Math.sign(dy) : 0;
+
+      const halfShaft = shaftWidth / 2;
+      const halfHead = (headSize * 1.1) / 2;
+      const barbOffset = headSize * 0.15;
+      const sx = fromCoord.x + ux1 * 22;
+      const sy = fromCoord.y + uy1 * 22;
+      const cx = fromCoord.x + ux1 * 200;
+      const cy = fromCoord.y + uy1 * 200;
+      const bx = toCoord.x - ux2 * headSize;
+      const by = toCoord.y - uy2 * headSize;
+      const barbX = bx + ux2 * barbOffset;
+      const barbY = by + uy2 * barbOffset;
+
+      return `M ${sx - ux2 * halfShaft} ${sy - uy2 * halfShaft} ` +
+             `L ${cx - ux2 * halfShaft + ux1 * halfShaft} ${cy - uy2 * halfShaft + uy1 * halfShaft} ` +
+             `L ${barbX + ux1 * halfShaft} ${barbY + uy1 * halfShaft} ` +
+             `L ${bx + ux1 * halfHead} ${by + uy1 * halfHead} ` +
+             `L ${toCoord.x - ux2 * 4} ${toCoord.y - uy2 * 4} ` +
+             `L ${bx - ux1 * halfHead} ${by - uy1 * halfHead} ` +
+             `L ${barbX - ux1 * halfShaft} ${barbY - uy1 * halfShaft} ` +
+             `L ${cx + ux2 * halfShaft - ux1 * halfShaft} ${cy + uy2 * halfShaft - uy1 * halfShaft} ` +
+             `L ${sx + ux2 * halfShaft} ${sy + uy2 * halfShaft} Z`;
+    }
+
     const len = Math.hypot(dx, dy);
     if (len < headSize) return '';
     const ux = dx / len;
@@ -364,36 +397,10 @@ export class ChessBoardUI {
            `L ${sx - px * halfShaft} ${sy - py * halfShaft} Z`;
   }
 
-  _drawArrowObj(arr, drawIntermediateDots = true) {
+  _drawArrowObj(arr) {
     const fromCoord = this.getSquareCoords(arr.from);
     const toCoord = this.getSquareCoords(arr.to);
     if (!fromCoord || !toCoord) return;
-
-    if (drawIntermediateDots && arr.from && arr.to && arr.from.length === 2 && arr.to.length === 2) {
-      const f1 = arr.from.charCodeAt(0) - 97;
-      const r1 = parseInt(arr.from[1], 10);
-      const f2 = arr.to.charCodeAt(0) - 97;
-      const r2 = parseInt(arr.to[1], 10);
-      const df = Math.sign(f2 - f1);
-      const dr = Math.sign(r2 - r1);
-      const steps = Math.max(Math.abs(f2 - f1), Math.abs(r2 - r1));
-
-      if (steps > 1 && (f1 === f2 || r1 === r2 || Math.abs(f2 - f1) === Math.abs(r2 - r1))) {
-        for (let s = 1; s < steps; s++) {
-          const interSq = String.fromCharCode(97 + f1 + s * df) + (r1 + s * dr);
-          const interCoord = this.getSquareCoords(interSq);
-          if (interCoord) {
-            const dotEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-            dotEl.setAttribute('cx', interCoord.x);
-            dotEl.setAttribute('cy', interCoord.y);
-            dotEl.setAttribute('r', '7');
-            dotEl.setAttribute('fill', arr.color || '#ef4444');
-            dotEl.setAttribute('opacity', '0.4');
-            this.arrowSvg.appendChild(dotEl);
-          }
-        }
-      }
-    }
 
     const pathData = this.createArrowPath(fromCoord, toCoord, arr.width || 16, arr.headSize || 36);
     if (!pathData) return;
@@ -410,10 +417,10 @@ export class ChessBoardUI {
     this.arrowSvg.innerHTML = '';
 
     if (this.showArrows && this.arrows && this.arrows.length > 0) {
-      this.arrows.forEach((arr) => this._drawArrowObj(arr, true));
+      this.arrows.forEach((arr) => this._drawArrowObj(arr));
     }
     if (this.userArrows && this.userArrows.length > 0) {
-      this.userArrows.forEach((arr) => this._drawArrowObj(arr, false));
+      this.userArrows.forEach((arr) => this._drawArrowObj(arr));
     }
   }
 

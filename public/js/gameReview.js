@@ -1453,13 +1453,13 @@ export class GameReviewManager {
       return { type: 'miss', label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', color: '#ef4444' };
     }
 
-    // 5. Blunder (??): >= 20% win-chance drop (fatal mistake losing winning edge or falling into defeat)
-    if (winDrop >= 20.0) {
+    // 5. Blunder (??): >= 22% win-chance drop (fatal mistake losing winning edge or falling into defeat)
+    if (winDrop >= 22.0) {
       return { type: 'blunder', label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', color: '#dc2626' };
     }
 
-    // 6. Mistake (?): 10% - 20% drop (significant error but not immediately fatal)
-    if (winDrop >= 10.0) {
+    // 6. Mistake (?): 8.5% - 22% drop (significant error but not immediately fatal)
+    if (winDrop >= 8.5) {
       return { type: 'mistake', label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', color: '#f97316' };
     }
 
@@ -1490,7 +1490,7 @@ export class GameReviewManager {
     if (acc >= 85) {
       raw = baseAvg + (acc - 85) * 25;
     } else {
-      raw = 180 + Math.max(0, baseAvg - 180) * Math.pow(acc / 85, 2.5);
+      raw = 200 + Math.max(0, baseAvg - 200) * Math.pow(acc / 85, 3.1);
     }
     return Math.max(100, Math.min(3600, Math.round(raw / 50) * 50));
   }
@@ -1668,7 +1668,7 @@ export class GameReviewManager {
     // Evaluate ALL positions with Stockfish depth 18 (Chess.com parity — matches CAPS2 engine depth)
     // We need eval BEFORE each move to know "best available" and AFTER to know "player's result"
     const SF_DEPTH = metadata.depth || 18;
-    const defaultMaxTime = metadata.maxTimeMs || 50;
+    const defaultMaxTime = metadata.maxTimeMs || 110;
     const sfResults = []; // sfResults[i] = eval for fens[i]
     const STARTING_FEN_CLEAN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 
@@ -1762,18 +1762,18 @@ export class GameReviewManager {
       }
 
       const prevResult = i > 0 ? sfResults[i - 1] : null;
-      const isLopsided = prevResult && Math.abs(prevResult.scoreWhite) > 600;
+      const isLopsided = prevResult && Math.abs(prevResult.scoreWhite) > 800;
 
-      // Smart adaptive time budgeting based on game length to guarantee lightning-fast review
+      // Smart adaptive time budgeting based on game length to guarantee high precision without sluggishness
       let adaptiveMaxTime = defaultMaxTime;
       if (totalMoves > 120) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 25);
+        adaptiveMaxTime = Math.min(defaultMaxTime, 50);
       } else if (totalMoves > 70) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 35);
+        adaptiveMaxTime = Math.min(defaultMaxTime, 75);
       }
 
-      let posMaxTime = isLopsided ? 15 : adaptiveMaxTime;
-      let posDepth = isLopsided ? 10 : SF_DEPTH;
+      let posMaxTime = isLopsided ? 35 : adaptiveMaxTime;
+      let posDepth = isLopsided ? 12 : SF_DEPTH;
 
       try {
         const result = await engine.evaluatePositionAsync(fens[i], posDepth, posMaxTime);
@@ -1915,15 +1915,15 @@ export class GameReviewManager {
       const playerMatchesBest = bestMoveCandidate ? (m.from === bestMoveCandidate.from && m.to === bestMoveCandidate.to) : false;
 
       // Great move detection: player played best move AND 2nd best is significantly worse
-      // Chess.com standard: drop between best move and 2nd best move >= 12% in win chance
+      // Chess.com standard: drop between best move and 2nd best move >= 10% in win chance
       let isGreat = false;
       if (!isBook && !isSacrifice && bestMoveCandidate) {
-        if (playerMatchesBest && winDrop <= 1.0 && evalBefore.secondWinChance !== null) {
+        if (playerMatchesBest && winDrop <= 2.5 && evalBefore.secondWinChance !== null) {
           const topWin = (side === 'w') ? evalBefore.winChance : (100 - evalBefore.winChance);
           const secondWin = (side === 'w') ? evalBefore.secondWinChance : (100 - evalBefore.secondWinChance);
           const secondDrop = Math.max(0, topWin - secondWin);
           const isTrivialRecapture = m.captured && (m.piece === 'p' || m.piece === 'b' || m.piece === 'n') && ply > 50;
-          if (secondDrop >= 12.0 && !isTrivialRecapture) {
+          if (secondDrop >= 10.0 && !isTrivialRecapture) {
             isGreat = true;
           }
         }
@@ -1945,11 +1945,14 @@ export class GameReviewManager {
       const moveAcc = isBook ? 100 : this.calculateMoveAccuracy(winDrop);
       accuracies[side].push({ acc: moveAcc, winLoss: winDrop });
 
-      // Eval text
+      // Eval text with exact mate-in-N (M1, M2, M3)
       const cp = evalAfter.scoreWhite;
       let evalText = '0.00';
       if (evalAfter.isMate) {
-        evalText = evalAfter.mateInWhite > 0 ? '+#M' : '-#M';
+        const mNum = Math.abs(evalAfter.mateInWhite || 0);
+        evalText = evalAfter.mateInWhite > 0
+          ? (mNum > 0 ? `+M${mNum}` : '+#M')
+          : (mNum > 0 ? `-M${mNum}` : '-#M');
       } else {
         const sign = cp >= 0 ? '+' : '';
         evalText = `${sign}${(cp / 100).toFixed(2)}`;
@@ -1982,26 +1985,34 @@ export class GameReviewManager {
           }
           if (!bestMoveCandidate || (bestMoveCandidate.from === m.from && bestMoveCandidate.to === m.to)) {
             try {
-              const cBefore = new Chess(fens[idx]);
-              const altMoves = cBefore.moves({ verbose: true }).filter(lm => lm.from !== m.from || lm.to !== m.to);
-              if (altMoves.length > 0) {
-                let bestAltScore = (side === 'w') ? -999999 : 999999;
-                let bestAlt = altMoves[0];
-                for (const am of altMoves) {
-                  cBefore.move(am.san);
-                  const sc = GameReviewManager.evaluatePeSTO(cBefore);
-                  cBefore.undo();
-                  if (side === 'w' && sc > bestAltScore) {
-                    bestAltScore = sc;
-                    bestAlt = am;
-                  } else if (side === 'b' && sc < bestAltScore) {
-                    bestAltScore = sc;
-                    bestAlt = am;
+              const rsFallback = GameReviewManager._rustAnalyzeBestTwo ? GameReviewManager._rustAnalyzeBestTwo(fens[idx], 2) : null;
+              if (rsFallback && (rsFallback.bestFrom !== m.from || rsFallback.bestTo !== m.to)) {
+                const cSan = new Chess(fens[idx]);
+                const exRs = cSan.move({ from: rsFallback.bestFrom, to: rsFallback.bestTo, promotion: rsFallback.bestPromo || undefined });
+                if (exRs) bestMoveCandidate = { from: exRs.from, to: exRs.to, san: exRs.san };
+              }
+              if (!bestMoveCandidate || (bestMoveCandidate.from === m.from && bestMoveCandidate.to === m.to)) {
+                const cBefore = new Chess(fens[idx]);
+                const altMoves = cBefore.moves({ verbose: true }).filter(lm => lm.from !== m.from || lm.to !== m.to);
+                if (altMoves.length > 0) {
+                  let bestAltScore = (side === 'w') ? -999999 : 999999;
+                  let bestAlt = altMoves[0];
+                  for (const am of altMoves) {
+                    cBefore.move(am.san);
+                    const sc = GameReviewManager.evaluatePeSTO(cBefore);
+                    cBefore.undo();
+                    if (side === 'w' && sc > bestAltScore) {
+                      bestAltScore = sc;
+                      bestAlt = am;
+                    } else if (side === 'b' && sc < bestAltScore) {
+                      bestAltScore = sc;
+                      bestAlt = am;
+                    }
                   }
+                  bestMoveCandidate = { from: bestAlt.from, to: bestAlt.to, san: bestAlt.san };
+                } else {
+                  bestMoveCandidate = null;
                 }
-                bestMoveCandidate = { from: bestAlt.from, to: bestAlt.to, san: bestAlt.san };
-              } else {
-                bestMoveCandidate = null;
               }
             } catch (_) {
               bestMoveCandidate = null;
@@ -2036,8 +2047,6 @@ export class GameReviewManager {
         if (!replyArrowAdded) {
           moveArrows.push({ from: m.from, to: m.to, color: '#06b6d4', opacity: 0.95 });
         }
-      } else {
-        moveArrows.push({ from: m.from, to: m.to, color: '#81b64c', opacity: 0.9 });
       }
 
       // Continuation from Stockfish PV
