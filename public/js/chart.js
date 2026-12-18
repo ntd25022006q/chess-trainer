@@ -6,6 +6,26 @@ export class AdvantageChart {
     this.ctx = null;
     this.evalData = [];
     this.onPointClick = null;
+    this.hoverIndex = -1;
+    this._lastActiveIndex = -1;
+  }
+
+  _getTooltipEl() {
+    let tip = document.getElementById('chartHoverTooltip');
+    if (!tip && typeof document !== 'undefined') {
+      tip = document.createElement('div');
+      tip.id = 'chartHoverTooltip';
+      tip.className = 'chart-hover-tooltip hidden';
+      document.body.appendChild(tip);
+    }
+    return tip;
+  }
+
+  _eventToIndex(e) {
+    if (!this.canvas || !this.evalData || this.evalData.length === 0) return 0;
+    const rect = this.canvas.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+    return Math.min(this.evalData.length - 1, Math.max(0, Math.round(ratio * Math.max(0, this.evalData.length - 1))));
   }
 
   init(onPointClick) {
@@ -18,12 +38,38 @@ export class AdvantageChart {
       this.canvas._hasClickListener = true;
       this.canvas.addEventListener('click', (e) => {
         if (!this.evalData || this.evalData.length === 0) return;
-        const rect = this.canvas.getBoundingClientRect();
-        const clickX = e.clientX - rect.left;
-        const total = this.evalData.length;
-        const stepX = this.canvas.width / Math.max(1, total - 1);
-        const idx = Math.min(total - 1, Math.max(0, Math.round(clickX / stepX)));
+        const idx = this._eventToIndex(e);
         if (this.onPointClick) this.onPointClick(idx);
+      });
+
+      this.canvas.addEventListener('mousemove', (e) => {
+        if (!this.evalData || this.evalData.length === 0) return;
+        const idx = this._eventToIndex(e);
+        if (idx !== this.hoverIndex) {
+          this.hoverIndex = idx;
+          this.draw(this._lastActiveIndex);
+        }
+        const item = this.evalData[idx];
+        const tip = this._getTooltipEl();
+        if (tip && item) {
+          const moveText = item.label || (idx === 0 ? 'Bắt đầu' : `Nước ${idx}`);
+          const evalStr = item.evalText ? ` (${item.evalText})` : '';
+          tip.textContent = `${moveText}${evalStr}`;
+          tip.classList.remove('hidden');
+          const tipW = tip.offsetWidth || 100;
+          const left = Math.max(8, Math.min(window.innerWidth - tipW - 8, e.clientX - tipW / 2));
+          const top = Math.max(8, e.clientY - 36);
+          tip.style.left = `${left}px`;
+          tip.style.top = `${top}px`;
+        }
+      });
+
+      this.canvas.addEventListener('mouseleave', () => {
+        if (this.hoverIndex !== -1) {
+          this.hoverIndex = -1;
+          this.draw(this._lastActiveIndex);
+        }
+        this._getTooltipEl()?.classList.add('hidden');
       });
     }
   }
@@ -39,6 +85,7 @@ export class AdvantageChart {
       if (this.canvas) this.ctx = this.canvas.getContext('2d');
     }
     if (!this.canvas || !this.ctx || !this.evalData || this.evalData.length === 0) return;
+    this._lastActiveIndex = currentIndex;
 
     // Use parent container width safely - avoid GPU buffer reallocation if size unchanged
     const width = this.canvas.parentElement ? (this.canvas.parentElement.clientWidth || 360) : 360;
@@ -123,6 +170,26 @@ export class AdvantageChart {
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2;
       ctx.stroke();
+    }
+
+    // Hover Preview Cursor
+    if (this.hoverIndex >= 0 && this.hoverIndex < n && this.hoverIndex !== currentIndex) {
+      const hovX = this.hoverIndex * stepX;
+      const hovY = getY(this.evalData[this.hoverIndex].winChance);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(hovX, 0);
+      ctx.lineTo(hovX, height);
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.fillStyle = this.evalData[this.hoverIndex].color || '#ffffff';
+      ctx.beginPath();
+      ctx.arc(hovX, hovY, 4, 0, Math.PI * 2);
+      ctx.fill();
     }
   }
 }

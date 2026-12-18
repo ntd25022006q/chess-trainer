@@ -1,9 +1,9 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.6';
-import { ChessBoardUI } from './board.js?v=10.6';
-import { chessAudio } from './audio.js?v=10.6';
-import { AdvantageChart } from './chart.js?v=10.6';
-import { GameReviewManager } from './gameReview.js?v=10.6';
+import { StockfishEngine } from './engine.js?v=10.7';
+import { ChessBoardUI } from './board.js?v=10.7';
+import { chessAudio } from './audio.js?v=10.7';
+import { AdvantageChart } from './chart.js?v=10.7';
+import { GameReviewManager } from './gameReview.js?v=10.7';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -190,7 +190,7 @@ class ChessTrainerApp {
         if (!this.settings?.autoPaste) return;
         setTimeout(() => {
           const val = urlInput.value.trim();
-          if (val && /chess\.com\/.*(?:game\/live|game\/daily|live|daily)|\d{6,}/i.test(val)) {
+          if (val && (/chess\.com\/.*(?:game\/live|game\/daily|live|daily)|\d{6,}/i.test(val) || /^\[Event\b/i.test(val) || /\b1\.\s*[a-hKQRBNO]/.test(val))) {
             this.importFromUrl(val);
           }
         }, 25);
@@ -342,6 +342,12 @@ class ChessTrainerApp {
       const fenText = this.chess?.fen();
       if (!fenText) return;
       this._copyTextToClipboard(fenText, '✓ Đã sao chép FEN bàn cờ hiện tại!');
+    });
+
+    document.getElementById('btnClearSfCache')?.addEventListener('click', () => {
+      this._sfReviewCache?.clear();
+      try { localStorage.removeItem('deepchess_sf_cache_v1'); } catch {}
+      this.showToast('✓ Đã xóa cache phân tích Stockfish 19!', 'success');
     });
 
     // Clickable Breakdown Table Stats -> Jump directly to matching Mistake / Miss / Blunder / Brilliant move
@@ -1067,7 +1073,7 @@ class ChessTrainerApp {
     const tempChess = pgStartFen ? new Chess(pgStartFen) : new Chess();
     this.historyFens = [tempChess.fen()];
     this.moveReviews = [];
-    const chartEvalPoints = [{ winChance: 52, color: '#81b64c' }];
+    const chartEvalPoints = [{ winChance: 52, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
 
     moves.forEach((m, idx) => {
       const ply = idx + 1;
@@ -1159,10 +1165,13 @@ class ChessTrainerApp {
         winnerKingSquare: commentary.winnerKingSquare
       });
 
+      const moveLabel = `${Math.ceil(ply / 2)}${ply % 2 === 1 ? '.' : '...'} ${m.san}`;
       chartEvalPoints.push({
         winChance: commentary.winChance,
         color: colorMap[commentary.badgeClass] || '#81b64c',
-        showDot: notableClasses.has(commentary.badgeClass)
+        showDot: notableClasses.has(commentary.badgeClass),
+        label: moveLabel,
+        evalText: commentary.eval || '0.0'
       });
     });
 
@@ -1238,7 +1247,7 @@ class ChessTrainerApp {
     ]);
 
     if (refined.moveCommentaries && this.moveReviews) {
-      const updatedChartPoints = [{ winChance: 52, color: '#81b64c', showDot: false }];
+      const updatedChartPoints = [{ winChance: 52, color: '#81b64c', showDot: false, label: 'Bắt đầu', evalText: '0.0' }];
       this.moveReviews.forEach((rev) => {
         const refinedRev = refined.moveCommentaries[rev.ply];
         if (refinedRev) {
@@ -1252,10 +1261,13 @@ class ChessTrainerApp {
           rev.threat = refinedRev.threat;
           rev.arrows = refinedRev.arrows;
         }
+        const moveLabel = `${Math.ceil(rev.ply / 2)}${rev.ply % 2 === 1 ? '.' : '...'} ${rev.san}`;
         updatedChartPoints.push({
           winChance: rev.winChance,
           color: colorMap[rev.badgeClass] || '#81b64c',
-          showDot: notableClasses.has(rev.badgeClass)
+          showDot: notableClasses.has(rev.badgeClass),
+          label: moveLabel,
+          evalText: rev.eval || '0.0'
         });
       });
       this.overviewChart.setData(updatedChartPoints);
@@ -1830,6 +1842,36 @@ class ChessTrainerApp {
     }
   }
 
+  _loadPersistentSfCache(cacheKey) {
+    try {
+      const raw = localStorage.getItem('deepchess_sf_cache_v1');
+      if (!raw) return null;
+      const store = JSON.parse(raw);
+      return (store && store.items && store.items[cacheKey]) ? store.items[cacheKey] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  _savePersistentSfCache(cacheKey, refined) {
+    try {
+      const raw = localStorage.getItem('deepchess_sf_cache_v1');
+      const store = raw ? JSON.parse(raw) : { order: [], items: {} };
+      if (!Array.isArray(store.order)) store.order = [];
+      if (!store.items || typeof store.items !== 'object') store.items = {};
+
+      store.order = store.order.filter(k => k !== cacheKey);
+      store.order.push(cacheKey);
+      store.items[cacheKey] = refined;
+
+      while (store.order.length > 8) {
+        const oldest = store.order.shift();
+        if (oldest) delete store.items[oldest];
+      }
+      localStorage.setItem('deepchess_sf_cache_v1', JSON.stringify(store));
+    } catch {}
+  }
+
   // Non-blocking background Stockfish 19 deep refinement
   startStockfishRefinement(pgn, metadata = {}) {
     const sessionId = ++this._sfSessionId;
@@ -1837,9 +1879,12 @@ class ChessTrainerApp {
     const baseKey = this.currentGame?.gameId ? String(this.currentGame.gameId) : pgn.slice(0, 120);
     const cacheKey = `${baseKey}_d${engineDepth}`;
 
-    // Apply cached Stockfish 19 refinement instantaneously if already analyzed
-    if (this._sfReviewCache && this._sfReviewCache.has(cacheKey)) {
-      const cachedRefined = this._sfReviewCache.get(cacheKey);
+    // Apply cached Stockfish 19 refinement instantaneously if already analyzed (RAM or localStorage)
+    let cachedRefined = this._sfReviewCache?.get(cacheKey) || this._loadPersistentSfCache(cacheKey);
+    if (cachedRefined) {
+      if (this._sfReviewCache && !this._sfReviewCache.has(cacheKey)) {
+        this._sfReviewCache.set(cacheKey, cachedRefined);
+      }
       this._applyRefinedReview(cachedRefined, metadata);
       const barEl = document.getElementById('sfReviewStatusBar');
       if (barEl) barEl.style.display = 'none';
@@ -1910,6 +1955,7 @@ class ChessTrainerApp {
         }
         this._sfReviewCache.set(cacheKey, refined);
       }
+      this._savePersistentSfCache(cacheKey, refined);
 
       this._applyRefinedReview(refined, metadata);
       this.engine.restoreAfterReview();

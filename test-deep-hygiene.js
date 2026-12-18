@@ -352,4 +352,48 @@ if (openBraces !== closeBraces) {
 }
 console.log(`✅ Verified dead files deleted, zero dead functions, CSS braces balanced (${openBraces}/${closeBraces}), Settings/Themes/Retry/AutoPaste/ClickableStats active!`);
 
+// --- 11. Testing Gzip Compression, Binary Asset Immutable Caching, Persistent SF Cache, Chart Tooltip & Board Drawings ---
+console.log('\n--- 11. Testing Gzip Compression, Tiered Asset Caching & Persistent/UX Features ---');
+const fetchHeadersAndBody = (pathName, acceptGzip = false) => new Promise((resolve, reject) => {
+  const req = http.request({
+    hostname: 'localhost',
+    port: 7777,
+    path: pathName,
+    method: 'GET',
+    agent: false,
+    headers: acceptGzip ? { 'Accept-Encoding': 'gzip' } : {}
+  }, (res) => {
+    const chunks = [];
+    res.on('data', c => chunks.push(c));
+    res.on('end', () => resolve({
+      status: res.statusCode,
+      headers: res.headers,
+      buf: Buffer.concat(chunks)
+    }));
+  });
+  req.on('error', reject);
+  req.end();
+});
+
+const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.7', true);
+const svgCacheRes = await fetchHeadersAndBody('/assets/chesscom-logo.svg', true);
+const wasmCacheRes = await fetchHeadersAndBody('/engine/stockfish.wasm', true);
+
+if (appGzipRes.status !== 200 || appGzipRes.headers['content-encoding'] !== 'gzip' || !String(appGzipRes.headers['cache-control']).includes('no-store')) {
+  throw new Error(`Expected gzip + no-store on /js/app.js, got status=${appGzipRes.status}, enc=${appGzipRes.headers['content-encoding']}, cc=${appGzipRes.headers['cache-control']}`);
+}
+if (!String(svgCacheRes.headers['cache-control']).includes('max-age=86400') || !String(wasmCacheRes.headers['cache-control']).includes('max-age=86400')) {
+  throw new Error(`Expected max-age=86400 on immutable SVG/WASM assets, got svg=${svgCacheRes.headers['cache-control']}, wasm=${wasmCacheRes.headers['cache-control']}`);
+}
+
+const chartSource = fs.readFileSync('public/js/chart.js', 'utf8');
+const boardSource = fs.readFileSync('public/js/board.js', 'utf8');
+if (!appSource.includes('deepchess_sf_cache_v1') || !indexHtml.includes('id="btnClearSfCache"')) {
+  throw new Error('Missing persistent Stockfish 19 cache or clear button!');
+}
+if (!chartSource.includes('chartHoverTooltip') || !boardSource.includes('userArrows') || !boardSource.includes('contextmenu')) {
+  throw new Error('Missing Eval Chart hover tooltip or right-click board annotations!');
+}
+console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), immutable caching verified on SVG/WASM, persistent SF cache, Eval tooltip & right-click board annotations active!`);
+
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

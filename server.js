@@ -1,6 +1,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const zlib = require('zlib');
 
 const app = express();
 app.use(express.json());
@@ -14,15 +15,113 @@ app.use((req, res, next) => {
   next();
 });
 
-// Serve static assets from public/ with zero-cache headers
+// Lightweight Gzip compression middleware (handles static JS/CSS/WASM/SVG & JSON API cleanly)
+app.use((req, res, next) => {
+  const acceptEnc = String(req.headers['accept-encoding'] || '');
+  if (
+    req.method === 'HEAD' ||
+    !/\bgzip\b/i.test(acceptEnc) ||
+    req.path.includes('/realtime/stream') ||
+    req.headers.range ||
+    /\.(png|jpe?g|gif|webp|ico|woff2?)$/i.test(req.path)
+  ) {
+    return next();
+  }
+
+  const origWrite = res.write.bind(res);
+  const origEnd = res.end.bind(res);
+  const chunks = [];
+  let bypassed = false;
+  let checkedType = false;
+
+  const shouldCompress = () => {
+    if (res.statusCode === 204 || res.statusCode === 304) return false;
+    if (res.getHeader('content-encoding')) return false;
+    const ct = String(res.getHeader('content-type') || '');
+    return /javascript|json|text\/|css|html|svg|wasm|xml/i.test(ct);
+  };
+
+  res.write = function(chunk, encoding, cb) {
+    if (typeof encoding === 'function') {
+      cb = encoding;
+      encoding = undefined;
+    }
+    if (!checkedType) {
+      checkedType = true;
+      if (!shouldCompress()) {
+        bypassed = true;
+        res.write = origWrite;
+        res.end = origEnd;
+        return origWrite(chunk, encoding, cb);
+      }
+    }
+    if (bypassed) return origWrite(chunk, encoding, cb);
+    if (chunk !== undefined && chunk !== null) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+    }
+    if (typeof cb === 'function') cb();
+    return true;
+  };
+
+  res.end = function(chunk, encoding, cb) {
+    if (typeof chunk === 'function') {
+      cb = chunk;
+      chunk = null;
+      encoding = undefined;
+    } else if (typeof encoding === 'function') {
+      cb = encoding;
+      encoding = undefined;
+    }
+
+    if (bypassed || res.headersSent) {
+      return origEnd(chunk, encoding, cb);
+    }
+
+    if (chunk !== undefined && chunk !== null) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), encoding));
+    }
+
+    const raw = chunks.length > 0 ? Buffer.concat(chunks) : Buffer.alloc(0);
+    if (!shouldCompress() || raw.length < 1024) {
+      return origEnd(raw.length > 0 ? raw : null, cb);
+    }
+
+    res.removeHeader('Content-Length');
+    res.setHeader('Content-Encoding', 'gzip');
+    const prevVary = String(res.getHeader('Vary') || '');
+    if (!/accept-encoding/i.test(prevVary)) {
+      res.setHeader('Vary', prevVary ? `${prevVary}, Accept-Encoding` : 'Accept-Encoding');
+    }
+
+    zlib.gzip(raw, { level: 6 }, (err, compressed) => {
+      if (res.writableEnded) return;
+      if (err) {
+        res.removeHeader('Content-Encoding');
+        res.setHeader('Content-Length', raw.length);
+        return origEnd(raw, cb);
+      }
+      res.setHeader('Content-Length', compressed.length);
+      origEnd(compressed, cb);
+    });
+    return res;
+  };
+
+  next();
+});
+
+// Serve static assets from public/ with tiered caching (immutable binaries/media vs fresh JS/CSS/HTML)
 const publicDir = path.join(__dirname, 'public');
 app.use(express.static(publicDir, {
   etag: false,
   maxAge: 0,
-  setHeaders: (res) => {
-    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-    res.setHeader('Pragma', 'no-cache');
-    res.setHeader('Expires', '0');
+  setHeaders: (res, filePath) => {
+    if (/\.(wasm|svg|png|jpe?g|ico|woff2?)$/i.test(filePath)) {
+      res.setHeader('Cache-Control', 'public, max-age=86400, immutable');
+    } else {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+    }
   }
 }));
 

@@ -2120,8 +2120,8 @@ body.dark-theme {
 
 /* Responsive adjustments */
 @media (max-width: 1100px) and (min-width: 861px) {
-  .app-container { grid-template-columns: auto 380px; gap: 12px; padding: 4px 8px; }
-  :root { --board-size: min(calc(100vh - 180px), calc(100vw - 420px), 520px); }
+  .app-container { grid-template-columns: auto 360px; gap: 12px; padding: 4px 8px; }
+  :root { --board-size: min(calc(100vh - 180px), calc(100vw - 435px), 520px); }
   .board-container { width: var(--board-size); height: var(--board-size); }
   .eval-bar-wrapper { height: var(--board-size); }
 }
@@ -2857,6 +2857,7 @@ body[data-board-theme="walnut"] {
    SETTINGS & EXPORT MODAL
    ============================================================ */
 .settings-modal-card {
+  position: relative;
   width: 420px;
   max-width: 92vw;
   max-height: 90vh;
@@ -2878,6 +2879,10 @@ body[data-board-theme="walnut"] {
   justify-content: space-between;
   padding-bottom: 12px;
   border-bottom: 1px solid #383530;
+}
+
+.settings-modal-header .modal-close-btn {
+  position: static;
 }
 
 .settings-modal-title {
@@ -2991,6 +2996,22 @@ body[data-board-theme="walnut"] {
 .btn-settings-action:hover {
   background: #48443d;
 }
+
+.chart-hover-tooltip {
+  position: fixed;
+  z-index: 10001;
+  pointer-events: none;
+  background: #1f1e1c;
+  border: 1px solid #4a4741;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffffff;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+}
+
 
 
 

@@ -15,6 +15,9 @@ export class ChessBoardUI {
     this.squareHighlights = {}; // { [sq]: colorString }
     this.specialMarkers = null; // { resignedSquare, winnerKingSquare }
     this.arrows = [];
+    this.userArrows = [];
+    this.userHighlights = {};
+    this._rightDragFrom = null;
     this.showArrows = true;
 
     this.pieces = {};
@@ -92,8 +95,10 @@ export class ChessBoardUI {
     for (const sq in this.squareMap) {
       const sqEl = this.squareMap[sq];
 
-      // Highlights
-      if (this.squareHighlights && this.squareHighlights[sq]) {
+      // Highlights (user right-click annotations take visual priority)
+      if (this.userHighlights && this.userHighlights[sq]) {
+        sqEl.style.backgroundColor = this.userHighlights[sq];
+      } else if (this.squareHighlights && this.squareHighlights[sq]) {
         sqEl.style.backgroundColor = this.squareHighlights[sq];
       } else {
         sqEl.style.backgroundColor = '';
@@ -253,6 +258,8 @@ export class ChessBoardUI {
     this.lastMove = lastMove ? { from: lastMove.from, to: lastMove.to } : null;
     this.squareBadge = squareBadge ? { sq: squareBadge.sq, badge: squareBadge.badge, badgeClass: squareBadge.badgeClass || '' } : null;
     this.squareHighlights = squareHighlights || {};
+    this.userArrows = [];
+    this.userHighlights = {};
     this.specialMarkers = specialMarkers || null;
     this.renderBoard();
   }
@@ -357,56 +364,108 @@ export class ChessBoardUI {
            `L ${sx - px * halfShaft} ${sy - py * halfShaft} Z`;
   }
 
-  renderArrows() {
-    if (!this.arrowSvg) return;
-    this.arrowSvg.innerHTML = '';
-    if (!this.showArrows || !this.arrows || this.arrows.length === 0) return;
+  _drawArrowObj(arr, drawIntermediateDots = true) {
+    const fromCoord = this.getSquareCoords(arr.from);
+    const toCoord = this.getSquareCoords(arr.to);
+    if (!fromCoord || !toCoord) return;
 
-    this.arrows.forEach((arr) => {
-      const fromCoord = this.getSquareCoords(arr.from);
-      const toCoord = this.getSquareCoords(arr.to);
-      if (!fromCoord || !toCoord) return;
+    if (drawIntermediateDots && arr.from && arr.to && arr.from.length === 2 && arr.to.length === 2) {
+      const f1 = arr.from.charCodeAt(0) - 97;
+      const r1 = parseInt(arr.from[1], 10);
+      const f2 = arr.to.charCodeAt(0) - 97;
+      const r2 = parseInt(arr.to[1], 10);
+      const df = Math.sign(f2 - f1);
+      const dr = Math.sign(r2 - r1);
+      const steps = Math.max(Math.abs(f2 - f1), Math.abs(r2 - r1));
 
-      // Draw intermediate dots for long sliders (Matching Screenshot 4: dots on b7..b2)
-      if (arr.from && arr.to && arr.from.length === 2 && arr.to.length === 2) {
-        const f1 = arr.from.charCodeAt(0) - 97;
-        const r1 = parseInt(arr.from[1], 10);
-        const f2 = arr.to.charCodeAt(0) - 97;
-        const r2 = parseInt(arr.to[1], 10);
-        const df = Math.sign(f2 - f1);
-        const dr = Math.sign(r2 - r1);
-        const steps = Math.max(Math.abs(f2 - f1), Math.abs(r2 - r1));
-
-        if (steps > 1 && (f1 === f2 || r1 === r2 || Math.abs(f2 - f1) === Math.abs(r2 - r1))) {
-          for (let s = 1; s < steps; s++) {
-            const interSq = String.fromCharCode(97 + f1 + s * df) + (r1 + s * dr);
-            const interCoord = this.getSquareCoords(interSq);
-            if (interCoord) {
-              const dotEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-              dotEl.setAttribute('cx', interCoord.x);
-              dotEl.setAttribute('cy', interCoord.y);
-              dotEl.setAttribute('r', '7');
-              dotEl.setAttribute('fill', arr.color || '#ef4444');
-              dotEl.setAttribute('opacity', '0.4');
-              this.arrowSvg.appendChild(dotEl);
-            }
+      if (steps > 1 && (f1 === f2 || r1 === r2 || Math.abs(f2 - f1) === Math.abs(r2 - r1))) {
+        for (let s = 1; s < steps; s++) {
+          const interSq = String.fromCharCode(97 + f1 + s * df) + (r1 + s * dr);
+          const interCoord = this.getSquareCoords(interSq);
+          if (interCoord) {
+            const dotEl = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+            dotEl.setAttribute('cx', interCoord.x);
+            dotEl.setAttribute('cy', interCoord.y);
+            dotEl.setAttribute('r', '7');
+            dotEl.setAttribute('fill', arr.color || '#ef4444');
+            dotEl.setAttribute('opacity', '0.4');
+            this.arrowSvg.appendChild(dotEl);
           }
         }
       }
+    }
 
-      const pathData = this.createArrowPath(fromCoord, toCoord, arr.width || 16, arr.headSize || 36);
-      if (!pathData) return;
+    const pathData = this.createArrowPath(fromCoord, toCoord, arr.width || 16, arr.headSize || 36);
+    if (!pathData) return;
 
-      const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      pathEl.setAttribute('d', pathData);
-      pathEl.setAttribute('fill', arr.color || '#81b64c');
-      pathEl.setAttribute('opacity', arr.opacity || '0.85');
-      this.arrowSvg.appendChild(pathEl);
-    });
+    const pathEl = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    pathEl.setAttribute('d', pathData);
+    pathEl.setAttribute('fill', arr.color || '#81b64c');
+    pathEl.setAttribute('opacity', arr.opacity || '0.85');
+    this.arrowSvg.appendChild(pathEl);
+  }
+
+  renderArrows() {
+    if (!this.arrowSvg) return;
+    this.arrowSvg.innerHTML = '';
+
+    if (this.showArrows && this.arrows && this.arrows.length > 0) {
+      this.arrows.forEach((arr) => this._drawArrowObj(arr, true));
+    }
+    if (this.userArrows && this.userArrows.length > 0) {
+      this.userArrows.forEach((arr) => this._drawArrowObj(arr, false));
+    }
   }
 
   bindEvents() {
+    // Chess.com Right-Click Annotations (Highlights + User Arrows)
+    this.gridEl.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    this.gridEl.addEventListener('mousedown', (e) => {
+      if (e.button === 2) {
+        const sqEl = e.target.closest('.board-square');
+        this._rightDragFrom = sqEl ? sqEl.dataset.square : null;
+      }
+    });
+
+    this.gridEl.addEventListener('mouseup', (e) => {
+      if (e.button !== 2 || !this._rightDragFrom) return;
+      const sqEl = e.target.closest('.board-square');
+      const toSq = sqEl ? sqEl.dataset.square : null;
+      const fromSq = this._rightDragFrom;
+      this._rightDragFrom = null;
+      if (!toSq) return;
+
+      const color = e.shiftKey
+        ? 'rgba(129, 182, 76, 0.72)'
+        : (e.altKey ? 'rgba(56, 189, 248, 0.72)' : (e.ctrlKey ? 'rgba(245, 158, 11, 0.72)' : 'rgba(235, 97, 80, 0.72)'));
+
+      if (fromSq === toSq) {
+        if (this.userHighlights[toSq] === color) {
+          delete this.userHighlights[toSq];
+        } else {
+          this.userHighlights[toSq] = color;
+        }
+        this.renderBoard();
+      } else {
+        const arrowColor = e.shiftKey ? '#81b64c' : (e.altKey ? '#38bdf8' : 'rgba(255, 170, 0, 0.9)');
+        const idx = this.userArrows.findIndex(a => a.from === fromSq && a.to === toSq);
+        if (idx >= 0) {
+          this.userArrows.splice(idx, 1);
+        } else {
+          this.userArrows.push({ from: fromSq, to: toSq, color: arrowColor, opacity: '0.88' });
+        }
+        this.renderArrows();
+      }
+    });
+
     this.gridEl.addEventListener('click', (e) => {
+      if (e.button === 0 && (this.userArrows.length > 0 || Object.keys(this.userHighlights).length > 0)) {
+        this.userArrows = [];
+        this.userHighlights = {};
+        this.renderArrows();
+        this.renderBoard();
+      }
       const sqEl = e.target.closest('.board-square');
       if (!sqEl) return;
       const clickedSq = sqEl.dataset.square;
