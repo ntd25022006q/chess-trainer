@@ -248,4 +248,60 @@ await new Promise((resolve, reject) => {
   });
 });
 
+// --- 9. Testing Zero Stale HTML Flash, Performance Rating Calibration, 11 Tiers & Normalized Cache ---
+console.log('\n--- 9. Testing Stale Flash Removal, Performance Rating Calibration & Cache Speed ---');
+const indexHtml = fs.readFileSync('public/index.html', 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+for (const staleStr of ['MagnusCarlsen', 'Witty_Alien', '>3450<', '>88.4<', '>86.5<']) {
+  if (indexHtml.includes(staleStr)) {
+    throw new Error(`index.html still contains stale flash string: ${staleStr}`);
+  }
+}
+console.log('✅ Zero stale hardcoded UI flash strings confirmed in index.html!');
+
+const perfW = GameReviewManager.calculatePerformanceRating(1019, 29.4);
+const perfB = GameReviewManager.calculatePerformanceRating(1019, 51.6);
+if (perfW !== 250 || perfB <= perfW) {
+  throw new Error(`Performance Rating calibration mismatch on 173070914266 scale: W=${perfW}, B=${perfB}`);
+}
+console.log(`✅ Performance Rating calibrated: 29.4%->${perfW}, 51.6%->${perfB}`);
+
+const missedMateClass = GameReviewManager.classifyMove(100, 96, false, false, false, false, true);
+if (missedMateClass.type !== 'miss' || missedMateClass.icon !== '✕') {
+  throw new Error(`Expected missed forced mate -> miss (✕), got: ${JSON.stringify(missedMateClass)}`);
+}
+console.log('✅ Missed forced mate -> Miss (✕) classification verified!');
+
+const sampleEleven = GameReviewManager.analyzeGame('1. e4 e5 2. Nf3 Nc6', { players: { white: { rating: 1000 }, black: { rating: 1000 } } });
+if (!sampleEleven.breakdown || sampleEleven.breakdown.length !== 11 || !sampleEleven.breakdown.some(t => t.label === 'Khó nhằn')) {
+  throw new Error(`Expected 11-tier breakdown including Khó nhằn, got ${sampleEleven.breakdown?.length}`);
+}
+console.log('✅ 11-tier Chess.com breakdown including Khó nhằn (!?) verified!');
+
+const postJson = (urlToPost) => new Promise((resolve, reject) => {
+  const payload = JSON.stringify({ url: urlToPost });
+  const t0 = Date.now();
+  const req = http.request({
+    hostname: 'localhost',
+    port: 7777,
+    path: '/api/import-game',
+    method: 'POST',
+    agent: false,
+    headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) }
+  }, (res) => {
+    let body = '';
+    res.on('data', c => body += c);
+    res.on('end', () => resolve({ status: res.statusCode, ms: Date.now() - t0, data: JSON.parse(body) }));
+  });
+  req.on('error', reject);
+  req.write(payload);
+  req.end();
+});
+
+const impA = await postJson('https://www.chess.com/analysis/game/live/173070914266/');
+const impB = await postJson('https://www.chess.com/game/live/173070914266');
+if (impA.status !== 200 || impB.status !== 200 || impB.ms > 50 || impB.data.players?.white?.username !== 'VickyNTD') {
+  throw new Error(`Normalized server cache check failed: impA=${impA.status} (${impA.ms}ms), impB=${impB.status} (${impB.ms}ms)`);
+}
+console.log(`✅ Normalized cache & parallel /api/import-game verified: call1=${impA.ms}ms, call2=${impB.ms}ms (<50ms)!`);
+
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

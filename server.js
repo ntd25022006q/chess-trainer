@@ -74,8 +74,9 @@ app.get('/api/health', (req, res) => {
 // Base: https://api.chess.com/pub/
 // ============================================================
 const pubApiCache = new Map();
+const inFlightPubFetches = new Map();
 
-async function fetchChessComPub(endpointPath, ttlMs = 120000, asText = false) {
+async function fetchChessComPub(endpointPath, ttlMs = 120000, asText = false, timeoutMs = 20000) {
   const cleanPath = endpointPath.replace(/^\/+/, '');
   const cacheKey = `${asText ? 'text:' : 'json:'}${cleanPath}`;
   const now = Date.now();
@@ -88,6 +89,10 @@ async function fetchChessComPub(endpointPath, ttlMs = 120000, asText = false) {
     pubApiCache.delete(cacheKey);
   }
 
+  if (inFlightPubFetches.has(cacheKey)) {
+    return inFlightPubFetches.get(cacheKey);
+  }
+
   // Evict expired entries or enforce maximum size limit to prevent memory buildup
   if (pubApiCache.size > 500) {
     for (const [k, v] of pubApiCache.entries()) {
@@ -98,23 +103,32 @@ async function fetchChessComPub(endpointPath, ttlMs = 120000, asText = false) {
   }
 
   const targetUrl = `https://api.chess.com/pub/${cleanPath}`;
-  const response = await fetch(targetUrl, {
-    headers: {
-      'User-Agent': 'ChessTrainerBot/2.0 (DeepChessPro; contact: admin@chess-trainer.local)',
-      'Accept': asText ? 'text/plain, application/x-chess-pgn, */*' : 'application/json'
-    },
-    signal: AbortSignal.timeout(10000)
-  });
+  const promise = (async () => {
+    try {
+      const response = await fetch(targetUrl, {
+        headers: {
+          'User-Agent': 'ChessTrainerBot/2.0 (DeepChessPro; contact: admin@chess-trainer.local)',
+          'Accept': asText ? 'text/plain, application/x-chess-pgn, */*' : 'application/json'
+        },
+        signal: AbortSignal.timeout(timeoutMs)
+      });
 
-  if (!response.ok) {
-    const err = new Error(`Chess.com Pub API error: ${response.status} ${response.statusText}`);
-    err.status = response.status;
-    throw err;
-  }
+      if (!response.ok) {
+        const err = new Error(`Chess.com Pub API error: ${response.status} ${response.statusText}`);
+        err.status = response.status;
+        throw err;
+      }
 
-  const data = asText ? await response.text() : await response.json();
-  pubApiCache.set(cacheKey, { data, expiresAt: now + ttlMs, isText: asText });
-  return data;
+      const data = asText ? await response.text() : await response.json();
+      pubApiCache.set(cacheKey, { data, expiresAt: Date.now() + ttlMs, isText: asText });
+      return data;
+    } finally {
+      inFlightPubFetches.delete(cacheKey);
+    }
+  })();
+
+  inFlightPubFetches.set(cacheKey, promise);
+  return promise;
 }
 
 // 1. Universal Passthrough Proxy: /api/chesscom/pub/*
@@ -378,14 +392,14 @@ app.get('/api/chesscom/realtime/latest/:username', async (req, res) => {
     if (!/^[a-z0-9_-]{2,40}$/.test(cleanUser)) {
       return res.status(400).json({ error: 'Tên kỳ thủ không hợp lệ' });
     }
-    const archivesData = await fetchChessComPub(`player/${encodeURIComponent(cleanUser)}/games/archives`, 15000);
+    const archivesData = await fetchChessComPub(`player/${encodeURIComponent(cleanUser)}/games/archives`, 60000);
     const archives = archivesData?.archives || [];
     if (archives.length === 0) {
       return res.status(404).json({ error: `Không tìm thấy kho lưu trữ ván đấu cho ${cleanUser}` });
     }
     const latestUrl = archives[archives.length - 1];
     const pubPath = latestUrl.replace('https://api.chess.com/pub/', '');
-    const monthData = await fetchChessComPub(pubPath, 15000);
+    const monthData = await fetchChessComPub(pubPath, 30000);
     const games = (monthData?.games || []).filter(g => g.pgn);
     if (games.length === 0) {
       return res.status(404).json({ error: `Không có ván đấu nào trong tháng gần nhất của ${cleanUser}` });
@@ -478,16 +492,10 @@ async function resolveCountryIso(username, existingCode, existingName) {
   }
   if (!username) return 'UN';
   try {
-    const pRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(username.toLowerCase().trim())}`, {
-      headers: { 'User-Agent': 'ChessTrainerBot/2.0' },
-      signal: AbortSignal.timeout(8000)
-    });
-    if (pRes.ok) {
-      const pData = await pRes.json();
-      if (pData.country) {
-        const iso = pData.country.split('/').pop().toUpperCase();
-        if (iso && iso.length === 2) return iso;
-      }
+    const pData = await fetchChessComPub(`player/${encodeURIComponent(username.toLowerCase().trim())}`, 300000);
+    if (pData && pData.country) {
+      const iso = pData.country.split('/').pop().toUpperCase();
+      if (iso && iso.length === 2) return iso;
     }
   } catch (_) {}
   return 'UN';
@@ -561,6 +569,12 @@ app.post('/api/import-game', async (req, res) => {
       }
       if (!gameId) {
         return res.status(400).json({ error: 'Không tìm thấy Game ID Chess.com trong URL' });
+      }
+
+      // Check normalized gameId cache first (<1ms across /game/live/ID, /analysis/game/live/ID, or bare ID)
+      const normalizedKey = `chesscom:${gameId}`;
+      if (importedGamesCache.has(normalizedKey)) {
+        return res.json(importedGamesCache.get(normalizedKey));
       }
 
       // Check local game JSON file if available
@@ -693,46 +707,40 @@ app.post('/api/import-game', async (req, res) => {
         }
       }
 
-      // Always resolve universal country ISO code for both players via pub API or map
-      const [resolvedWhiteIso, resolvedBlackIso] = await Promise.all([
+      // Run country resolution AND White monthly archive fetch IN PARALLEL for minimum latency
+      const fetchArchiveMatch = async (playerName) => {
+        if (!playerName || !year || !month) return null;
+        try {
+          const archiveData = await fetchChessComPub(
+            `player/${encodeURIComponent(playerName.toLowerCase())}/games/${year}/${month}`,
+            60000
+          );
+          if (archiveData?.games && Array.isArray(archiveData.games)) {
+            return archiveData.games.find(g => g.url && g.url.includes(gameId)) || null;
+          }
+        } catch (e) {
+          console.warn('Archive fetch warning:', e.message);
+        }
+        return null;
+      };
+
+      const [resolvedWhiteIso, resolvedBlackIso, whiteFoundGame] = await Promise.all([
         resolveCountryIso(whiteMeta.username, whiteMeta.countryCode, whiteMeta.countryName),
-        resolveCountryIso(blackMeta.username, blackMeta.countryCode, blackMeta.countryName)
+        resolveCountryIso(blackMeta.username, blackMeta.countryCode, blackMeta.countryName),
+        fetchArchiveMatch(whitePlayer)
       ]);
       whiteMeta.countryCode = resolvedWhiteIso;
       whiteMeta.flag = resolvedWhiteIso;
       blackMeta.countryCode = resolvedBlackIso;
       blackMeta.flag = resolvedBlackIso;
 
-      let fullPgn = '';
-      let accuracies = null;
-
-      // Try fetching from player archive (try white first, then black)
-      const playersToTry = [whitePlayer, blackPlayer].filter(Boolean);
-      for (const p of playersToTry) {
-        if (fullPgn && accuracies) break;
-        if (!year || !month) break;
-
-        try {
-          const archiveRes = await fetch(`https://api.chess.com/pub/player/${encodeURIComponent(p.toLowerCase())}/games/${year}/${month}`, {
-            headers: { 'User-Agent': 'ChessTrainerBot/1.0' },
-            signal: AbortSignal.timeout(10000)
-          });
-
-          if (archiveRes.ok) {
-            const archiveData = await archiveRes.json();
-            if (archiveData.games && Array.isArray(archiveData.games)) {
-              const foundGame = archiveData.games.find(g => g.url.includes(gameId));
-              if (foundGame) {
-                if (foundGame.pgn) fullPgn = foundGame.pgn;
-                if (foundGame.accuracies) accuracies = foundGame.accuracies;
-                break;
-              }
-            }
-          }
-        } catch (e) {
-          console.warn('Archive fetch warning:', e.message);
-        }
+      let foundGame = whiteFoundGame;
+      if (!foundGame && blackPlayer && blackPlayer.toLowerCase() !== (whitePlayer || '').toLowerCase()) {
+        foundGame = await fetchArchiveMatch(blackPlayer);
       }
+
+      let fullPgn = (foundGame && foundGame.pgn) ? foundGame.pgn : '';
+      let accuracies = (foundGame && foundGame.accuracies) ? foundGame.accuracies : null;
 
       // If not in archive yet, construct valid PGN from headers
       if (!fullPgn) {
@@ -755,6 +763,7 @@ app.post('/api/import-game', async (req, res) => {
         pgn: fullPgn
       };
 
+      importedGamesCache.set(`chesscom:${gameId}`, resultPayload);
       importedGamesCache.set(trimmedUrl, resultPayload);
       return res.json(resultPayload);
     }

@@ -92,14 +92,15 @@ export class AdvantageChart {
     ctx.lineWidth = 2;
     ctx.stroke();
 
-    // Classification Colored Dots (Screenshot 1 & 3)
+    // Classification Colored Dots (Screenshot 1, 3 & 5: notable moves only for clean Chess.com curve)
     for (let i = 1; i < n; i++) {
+      if (this.evalData[i].showDot === false) continue;
       const x = i * stepX;
       const y = getY(this.evalData[i].winChance);
       const color = this.evalData[i].color || '#81b64c';
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+      ctx.arc(x, y, 3.2, 0, Math.PI * 2);
       ctx.fill();
     }
 

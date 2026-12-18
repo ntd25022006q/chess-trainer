@@ -1,11 +1,11 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.4';
-import { ChessBoardUI } from './board.js?v=10.4';
-import { chessAudio } from './audio.js?v=10.4';
-import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.4';
-import { AdvantageChart } from './chart.js?v=10.4';
-import { GameReviewManager } from './gameReview.js?v=10.4';
-import { chessComApi } from './chessComApi.js?v=10.4';
+import { StockfishEngine } from './engine.js?v=10.5';
+import { ChessBoardUI } from './board.js?v=10.5';
+import { chessAudio } from './audio.js?v=10.5';
+import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.5';
+import { AdvantageChart } from './chart.js?v=10.5';
+import { GameReviewManager } from './gameReview.js?v=10.5';
+import { chessComApi } from './chessComApi.js?v=10.5';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -44,6 +44,7 @@ class ChessTrainerApp {
     this.voiceEnabled = true;
     this._sfSessionId = 0;
     this._sfSessionCancelled = false;
+    this._sfReviewCache = new Map();
 
     this.init();
   }
@@ -1022,16 +1023,21 @@ class ChessTrainerApp {
     // Populate Player Info Cards according to orientation
     this.updatePlayerCardDisplay();
 
-    // Overview Avatars & Accuracy Badges (Screenshot 1 & 2)
+    // Overview Avatars, Winner Highlight & Accuracy Badges
     const oWhiteAv = document.getElementById('overviewWhiteAvatar');
     const oBlackAv = document.getElementById('overviewBlackAvatar');
+    const resultHeader = gameData.headers?.Result || '';
+    const whiteWon = resultHeader === '1-0' || w.result === 'win';
+    const blackWon = resultHeader === '0-1' || b.result === 'win';
     if (oWhiteAv) {
       oWhiteAv.src = this.getSafeAvatarUrl(w.avatarUrl, w.username);
       oWhiteAv.onerror = () => { oWhiteAv.src = '/assets/default-user.svg'; };
+      oWhiteAv.classList.toggle('green-border', whiteWon);
     }
     if (oBlackAv) {
       oBlackAv.src = this.getSafeAvatarUrl(b.avatarUrl, b.username);
       oBlackAv.onerror = () => { oBlackAv.src = '/assets/default-user-black.svg'; };
+      oBlackAv.classList.toggle('green-border', blackWon);
     }
     document.getElementById('overviewWhiteName').textContent = w.username;
     document.getElementById('overviewBlackName').textContent = b.username;
@@ -1051,35 +1057,9 @@ class ChessTrainerApp {
       <p class="coach-speech-main">${summary}</p>
     `;
 
-    // 2. Breakdown counts (Chess.com 1:1 Parity matching Image 4: Label | White Count | Badge Icon | Black Count)
-    const statsTableBody = document.getElementById('classificationTableBody');
-    if (statsTableBody && gameData.breakdown) {
-      statsTableBody.innerHTML = gameData.breakdown.map(item => {
-        const displayLabel = item.label === 'Chủ đề sách' ? 'Lý thuyết' : (item.label === 'Nước sai lầm ngớ ngẩn' ? 'Sai lầm nghiêm trọng' : item.label);
-        const zeroW = (item.w === 0 || item.w === '0') ? 'zero-stat' : '';
-        const zeroB = (item.b === 0 || item.b === '0') ? 'zero-stat' : '';
-        return `
-          <tr class="breakdown-row">
-            <td class="col-label">${displayLabel}</td>
-            <td class="col-stat col-stat-w ${item.colorClass}-text ${zeroW}">${item.w}</td>
-            <td class="col-badge"><span class="badge-icon ${item.colorClass}">${item.icon}</span></td>
-            <td class="col-stat col-stat-b ${item.colorClass}-text ${zeroB}">${item.b}</td>
-          </tr>
-        `;
-      }).join('');
-    }
-
-    // 3. Phase evaluations (Screenshot 1 & Attachment 9)
-    const phaseTableBody = document.getElementById('phaseTableBody');
-    if (phaseTableBody && gameData.phases) {
-      phaseTableBody.innerHTML = gameData.phases.map(p => `
-        <tr>
-          <td class="phase-label">${p.label}</td>
-          <td class="phase-w">${typeof p.w === 'string' ? `<span class="phase-dash">${p.w}</span>` : `<span class="phase-icon ${p.w.colorClass}">${p.w.icon}</span>`}</td>
-          <td class="phase-b">${typeof p.b === 'string' ? `<span class="phase-dash">${p.b}</span>` : `<span class="phase-icon ${p.b.colorClass}">${p.b.icon}</span>`}</td>
-        </tr>
-      `).join('');
-    }
+    // 2. Breakdown counts & 3. Phase evaluations
+    this._renderBreakdownTable(gameData.breakdown);
+    this._renderPhaseTable(gameData.phases);
 
     // 4. Parse PGN and build move timeline
     this.chess.loadPgn(gameData.pgn);
@@ -1143,7 +1123,8 @@ class ChessTrainerApp {
       const colorMap = {
         'badge-book': '#c29b68',
         'badge-brilliant': '#06b6d4',
-        'badge-great': '#3b82f6',
+        'badge-great': '#38bdf8',
+        'badge-interesting': '#a855f7',
         'badge-best': '#81b64c',
         'badge-good': '#81b64c',
         'badge-solid': '#81b64c',
@@ -1152,6 +1133,11 @@ class ChessTrainerApp {
         'badge-miss': '#ef4444',
         'badge-blunder': '#dc2626'
       };
+
+      const notableClasses = new Set([
+        'badge-brilliant', 'badge-great', 'badge-interesting',
+        'badge-inaccuracy', 'badge-mistake', 'badge-miss', 'badge-blunder'
+      ]);
 
       this.moveReviews.push({
         ply,
@@ -1181,7 +1167,8 @@ class ChessTrainerApp {
 
       chartEvalPoints.push({
         winChance: commentary.winChance,
-        color: colorMap[commentary.badgeClass] || '#81b64c'
+        color: colorMap[commentary.badgeClass] || '#81b64c',
+        showDot: notableClasses.has(commentary.badgeClass)
       });
     });
 
@@ -1195,6 +1182,111 @@ class ChessTrainerApp {
     // 7. Start at initial position
     this.jumpToMove(0);
     this.switchView('review-overview');
+  }
+
+  _renderBreakdownTable(breakdown) {
+    const statsTableBody = document.getElementById('classificationTableBody');
+    if (!statsTableBody || !breakdown) return;
+    statsTableBody.innerHTML = breakdown.map(item => {
+      const zeroW = (item.w === 0 || item.w === '0') ? 'zero-stat' : '';
+      const zeroB = (item.b === 0 || item.b === '0') ? 'zero-stat' : '';
+      return `
+        <tr class="breakdown-row">
+          <td class="col-label">${item.label}</td>
+          <td class="col-stat col-stat-w ${item.colorClass}-text ${zeroW}">${item.w}</td>
+          <td class="col-badge"><span class="badge-icon ${item.colorClass}">${item.icon}</span></td>
+          <td class="col-stat col-stat-b ${item.colorClass}-text ${zeroB}">${item.b}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  _renderPhaseTable(phases) {
+    const phaseTableBody = document.getElementById('phaseTableBody');
+    if (!phaseTableBody || !phases) return;
+    phaseTableBody.innerHTML = phases.map(p => `
+      <tr>
+        <td class="phase-label">${p.label}</td>
+        <td class="phase-w">${typeof p.w === 'string' ? `<span class="phase-dash">${p.w}</span>` : `<span class="phase-icon ${p.w.colorClass}">${p.w.icon}</span>`}</td>
+        <td class="phase-b">${typeof p.b === 'string' ? `<span class="phase-dash">${p.b}</span>` : `<span class="phase-icon ${p.b.colorClass}">${p.b.icon}</span>`}</td>
+      </tr>
+    `).join('');
+  }
+
+  _applyRefinedReview(refined, metadata = {}) {
+    if (!this.currentGame || !refined) return;
+    this.currentGame.breakdown = refined.breakdown;
+    this.currentGame.phases = refined.phases;
+    this.currentGame.moveCommentaries = refined.moveCommentaries;
+
+    const colorMap = {
+      'badge-book': '#c29b68',
+      'badge-brilliant': '#06b6d4',
+      'badge-great': '#38bdf8',
+      'badge-interesting': '#a855f7',
+      'badge-best': '#81b64c',
+      'badge-good': '#81b64c',
+      'badge-solid': '#81b64c',
+      'badge-inaccuracy': '#eab308',
+      'badge-mistake': '#f97316',
+      'badge-miss': '#ef4444',
+      'badge-blunder': '#dc2626'
+    };
+    const notableClasses = new Set([
+      'badge-brilliant', 'badge-great', 'badge-interesting',
+      'badge-inaccuracy', 'badge-mistake', 'badge-miss', 'badge-blunder'
+    ]);
+
+    if (refined.moveCommentaries && this.moveReviews) {
+      const updatedChartPoints = [{ winChance: 52, color: '#81b64c', showDot: false }];
+      this.moveReviews.forEach((rev) => {
+        const refinedRev = refined.moveCommentaries[rev.ply];
+        if (refinedRev) {
+          rev.badge = refinedRev.badge;
+          rev.badgeClass = refinedRev.badgeClass;
+          rev.eval = refinedRev.eval;
+          rev.winChance = refinedRev.winChance;
+          rev.vi = refinedRev.vi;
+          rev.en = refinedRev.en;
+          rev.bestMove = refinedRev.bestMove;
+          rev.threat = refinedRev.threat;
+          rev.arrows = refinedRev.arrows;
+        }
+        updatedChartPoints.push({
+          winChance: rev.winChance,
+          color: colorMap[rev.badgeClass] || '#81b64c',
+          showDot: notableClasses.has(rev.badgeClass)
+        });
+      });
+      this.overviewChart.setData(updatedChartPoints);
+      this.walkthroughChart.setData(updatedChartPoints);
+      if (this.gameMoves) {
+        this.renderWalkthroughMoveTable(this.gameMoves);
+      }
+    }
+
+    if (!metadata.accuracies) {
+      this.currentGame.accuracy = refined.accuracy;
+      const wAcc = document.getElementById('overviewWhiteAcc');
+      const bAcc = document.getElementById('overviewBlackAcc');
+      if (wAcc) wAcc.textContent = refined.accuracy.white;
+      if (bAcc) bAcc.textContent = refined.accuracy.black;
+    }
+
+    if (refined.performanceRating) {
+      this.currentGame.performanceRating = refined.performanceRating;
+      const perfWhite = document.getElementById('perfWhiteRating');
+      const perfBlack = document.getElementById('perfBlackRating');
+      if (perfWhite) perfWhite.textContent = refined.performanceRating.white;
+      if (perfBlack) perfBlack.textContent = refined.performanceRating.black;
+    }
+
+    this._renderBreakdownTable(refined.breakdown);
+    this._renderPhaseTable(refined.phases);
+
+    if (this.currentMoveIndex > 0) {
+      this.jumpToMove(this.currentMoveIndex);
+    }
   }
 
   renderWalkthroughMoveTable(moves) {
@@ -1731,6 +1823,16 @@ class ChessTrainerApp {
   // Non-blocking background Stockfish 19 deep refinement
   startStockfishRefinement(pgn, metadata = {}) {
     const sessionId = ++this._sfSessionId;
+    const cacheKey = this.currentGame?.gameId ? String(this.currentGame.gameId) : pgn.slice(0, 120);
+
+    // Apply cached Stockfish 19 refinement instantaneously if already analyzed
+    if (this._sfReviewCache && this._sfReviewCache.has(cacheKey)) {
+      const cachedRefined = this._sfReviewCache.get(cacheKey);
+      this._applyRefinedReview(cachedRefined, metadata);
+      const barEl = document.getElementById('sfReviewStatusBar');
+      if (barEl) barEl.style.display = 'none';
+      return;
+    }
 
     let statusBar = document.getElementById('sfReviewStatusBar');
     if (!statusBar) {
@@ -1788,73 +1890,15 @@ class ChessTrainerApp {
     ).then((refined) => {
       if (sessionId !== this._sfSessionId || this._sfSessionCancelled || !refined) return;
 
-      if (this.currentGame) {
-        this.currentGame.breakdown = refined.breakdown;
-        this.currentGame.phases = refined.phases;
-        this.currentGame.moveCommentaries = refined.moveCommentaries;
-        if (refined.moveCommentaries && this.moveReviews) {
-          this.moveReviews.forEach((rev) => {
-            const refinedRev = refined.moveCommentaries[rev.ply];
-            if (refinedRev) {
-              rev.badge = refinedRev.badge;
-              rev.badgeClass = refinedRev.badgeClass;
-              rev.eval = refinedRev.eval;
-              rev.winChance = refinedRev.winChance;
-              rev.vi = refinedRev.vi;
-              rev.en = refinedRev.en;
-              rev.bestMove = refinedRev.bestMove;
-              rev.threat = refinedRev.threat;
-              rev.arrows = refinedRev.arrows;
-            }
-          });
-          // Synchronize move list notation buttons with updated Stockfish classifications
-          this.renderWalkthroughMoveList();
+      if (this._sfReviewCache) {
+        if (this._sfReviewCache.size >= 30) {
+          const oldKey = this._sfReviewCache.keys().next().value;
+          if (oldKey) this._sfReviewCache.delete(oldKey);
         }
-        if (!metadata.accuracies) {
-          this.currentGame.accuracy = refined.accuracy;
-          this.currentGame.performanceRating = refined.performanceRating;
-          const wAcc = document.getElementById('overviewWhiteAcc');
-          const bAcc = document.getElementById('overviewBlackAcc');
-          if (wAcc) wAcc.textContent = refined.accuracy.white;
-          if (bAcc) bAcc.textContent = refined.accuracy.black;
-        }
-
-        // Update Breakdown Table (Mute zeros & authentic localized display)
-        const statsTableBody = document.getElementById('classificationTableBody');
-        if (statsTableBody && refined.breakdown) {
-          statsTableBody.innerHTML = refined.breakdown.map(item => {
-            const displayLabel = item.label === 'Chủ đề sách' ? 'Lý thuyết' : (item.label === 'Nước sai lầm ngớ ngẩn' ? 'Sai lầm nghiêm trọng' : item.label);
-            const zeroW = (item.w === 0 || item.w === '0') ? 'zero-stat' : '';
-            const zeroB = (item.b === 0 || item.b === '0') ? 'zero-stat' : '';
-            return `
-              <tr class="breakdown-row">
-                <td class="col-label">${displayLabel}</td>
-                <td class="col-stat col-stat-w ${item.colorClass}-text ${zeroW}">${item.w}</td>
-                <td class="col-badge"><span class="badge-icon ${item.colorClass}">${item.icon}</span></td>
-                <td class="col-stat col-stat-b ${item.colorClass}-text ${zeroB}">${item.b}</td>
-              </tr>
-            `;
-          }).join('');
-        }
-
-        // Update Phases Table
-        const phaseTableBody = document.getElementById('phaseTableBody');
-        if (phaseTableBody && refined.phases) {
-          phaseTableBody.innerHTML = refined.phases.map(p => `
-            <tr>
-              <td class="phase-label">${p.label}</td>
-              <td class="phase-w">${typeof p.w === 'string' ? `<span class="phase-dash">${p.w}</span>` : `<span class="phase-icon ${p.w.colorClass}">${p.w.icon}</span>`}</td>
-              <td class="phase-b">${typeof p.b === 'string' ? `<span class="phase-dash">${p.b}</span>` : `<span class="phase-icon ${p.b.colorClass}">${p.b.icon}</span>`}</td>
-            </tr>
-          `).join('');
-        }
-
-        // Refresh current move commentary if user is on a move
-        if (this.currentMoveIndex > 0) {
-          this.jumpToMove(this.currentMoveIndex);
-        }
+        this._sfReviewCache.set(cacheKey, refined);
       }
 
+      this._applyRefinedReview(refined, metadata);
       this.engine.restoreAfterReview();
 
       // Show completion toast briefly

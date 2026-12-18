@@ -8,7 +8,7 @@
   <title>Chess.com — Xem lại ván đấu (Game Review)</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/css/style.css?v=10.4">
+  <link rel="stylesheet" href="/css/style.css?v=10.5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -32,7 +32,7 @@
           <path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/>
         </svg>
       </span>
-      <input type="text" id="topGameUrlInput" class="nav-url-input" value="https://www.chess.com/game/live/184609437048" placeholder="Dán link ván cờ hoặc tên kỳ thủ (hikaru, magnuscarlsen)...">
+      <input type="text" id="topGameUrlInput" class="nav-url-input" value="" placeholder="Dán link ván cờ hoặc tên kỳ thủ (hikaru, magnuscarlsen)...">
       <button id="btnRealtimeSync" class="btn-realtime-sync" title="Đồng bộ ván đấu mới nhất realtime từ Chess.com">
         <span class="realtime-dot" aria-hidden="true"></span>
         <span>Live</span>
@@ -52,10 +52,10 @@
         </div>
         <div class="player-meta">
           <div class="player-name-row">
-            <span class="chess-title-tag cm" id="blackTitleTag">CM</span>
-            <span class="player-name" id="blackPlayerName">Witty_Alien</span>
-            <span class="player-elo" id="blackEloTag">(2612)</span>
-            <span class="player-flag" id="blackFlagTag">🇺🇦</span>
+            <span class="chess-title-tag hidden" id="blackTitleTag" style="display:none;"></span>
+            <span class="player-name" id="blackPlayerName">Đang tải...</span>
+            <span class="player-elo" id="blackEloTag"></span>
+            <span class="player-flag" id="blackFlagTag" style="display:none;"></span>
           </div>
           <div class="captured-row" id="capturedBlackPieces"></div>
         </div>
@@ -138,11 +138,11 @@
         </div>
         <div class="player-meta">
           <div class="player-name-row">
-            <span class="chess-title-tag gm" id="whiteTitleTag">GM</span>
-            <span class="player-name" id="whitePlayerName">MagnusCarlsen</span>
-            <span class="player-elo" id="whiteEloTag">(3396)</span>
-            <span class="player-flag" id="whiteFlagTag">🇳🇴</span>
-            <span class="diamond-badge" id="whiteDiamondTag" title="Kim Cương">💎</span>
+            <span class="chess-title-tag hidden" id="whiteTitleTag" style="display:none;"></span>
+            <span class="player-name" id="whitePlayerName">Đang tải...</span>
+            <span class="player-elo" id="whiteEloTag"></span>
+            <span class="player-flag" id="whiteFlagTag" style="display:none;"></span>
+            <span class="diamond-badge hidden" id="whiteDiamondTag" title="Kim Cương" style="display:none;">💎</span>
           </div>
           <div class="captured-row" id="capturedWhitePieces"></div>
         </div>
@@ -226,11 +226,11 @@
             <!-- White Player Column -->
             <div class="acc-player-col white-col">
               <div class="acc-avatar-wrap">
-                <img id="overviewWhiteAvatar" class="mini-avatar" src="https://images.chesscomfiles.com/uploads/v1/user/3889224.121e2094.100x100o.9b93e9eeef44.jpg" alt="White">
+                <img id="overviewWhiteAvatar" class="mini-avatar" src="/assets/default-user.svg" alt="White">
                 <span class="piece-indicator white-pawn-icon">♙</span>
               </div>
-              <span class="player-uname" id="overviewWhiteName">MagnusCarlsen</span>
-              <div class="acc-pill white-acc-pill"><span id="overviewWhiteAcc">88.4</span>%</div>
+              <span class="player-uname" id="overviewWhiteName">Trắng</span>
+              <div class="acc-pill white-acc-pill"><span id="overviewWhiteAcc">—</span>%</div>
             </div>
 
             <!-- VS Divider -->
@@ -241,11 +241,11 @@
             <!-- Black Player Column -->
             <div class="acc-player-col black-col">
               <div class="acc-avatar-wrap">
-                <img id="overviewBlackAvatar" class="mini-avatar green-border" src="https://images.chesscomfiles.com/uploads/v1/user/24250668.edaa550e.100x100o.d6437a25966f.png" alt="Black">
+                <img id="overviewBlackAvatar" class="mini-avatar" src="/assets/default-user-black.svg" alt="Black">
                 <span class="piece-indicator black-pawn-icon">♟</span>
               </div>
-              <span class="player-uname" id="overviewBlackName">Witty_Alien</span>
-              <div class="acc-pill black-acc-pill"><span id="overviewBlackAcc">86.5</span>%</div>
+              <span class="player-uname" id="overviewBlackName">Đen</span>
+              <div class="acc-pill black-acc-pill"><span id="overviewBlackAcc">—</span>%</div>
             </div>
           </div>
         </div>
@@ -270,8 +270,8 @@
           <div class="perf-row">
             <span class="perf-label">Xếp hạng ván cờ</span>
             <div class="perf-pills">
-              <div class="perf-pill white-perf-pill" id="perfWhiteRating">3450</div>
-              <div class="perf-pill black-perf-pill" id="perfBlackRating">2550</div>
+              <div class="perf-pill white-perf-pill" id="perfWhiteRating">—</div>
+              <div class="perf-pill black-perf-pill" id="perfBlackRating">—</div>
             </div>
           </div>
         </div>
@@ -409,6 +409,6 @@
   <!-- Global Toast Notification Container (Chess.com 1:1 Parity) -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=10.4"></script>
+  <script type="module" src="/js/app.js?v=10.5"></script>
 </body>
 </html>

@@ -1423,7 +1423,7 @@ export class GameReviewManager {
   // 3. Move Classification according to Chess.com CAPS2 guidelines (All 10 Tiers)
   // Calibrated against Chess.com using Stockfish 19 NNUE depth 18 on game 173033536202
   // Thresholds based on Chess.com reverse-engineering research (winLoss = win% drop from player perspective)
-  static classifyMove(prevWin, currWin, isSacrifice = false, isBook = false, isGreat = false, isPlayerBest = true) {
+  static classifyMove(prevWin, currWin, isSacrifice = false, isBook = false, isGreat = false, isPlayerBest = true, missedMate = false) {
     if (isBook) {
       return { type: 'book', label: 'Chủ đề sách', icon: '📖', colorClass: 'badge-book', color: '#c29b68' };
     }
@@ -1431,50 +1431,137 @@ export class GameReviewManager {
     const winDrop = Math.max(0, prevWin - currWin);
 
     // 1. Brilliant (!!): True material sacrifice retaining winning advantage AND must be best move
-    //    Chess.com: requires sacrifice + best move + currWin >= 60% (not just 50%)
     if (isSacrifice && isPlayerBest && currWin >= 60 && winDrop <= 2.0) {
       return { type: 'brilliant', label: 'Thiên tài', icon: '!!', colorClass: 'badge-brilliant', color: '#06b6d4' };
     }
 
     // 2. Great (!): Only winning resource — second-best move much worse (Chess.com exact definition)
-    //    winDrop <= 2% and the position clearly demanded this specific resource
     if (isGreat && winDrop <= 2.0) {
       return { type: 'great', label: 'Tuyệt', icon: '!', colorClass: 'badge-great', color: '#38bdf8' };
     }
 
-    // 3. Miss (✕): Had winning advantage (prevWin >= 60%), dropped it severely (>= 20% drop)
-    //    Chess.com: "Missed a winning position" — from >= 60% to significantly lower
-    if (winDrop >= 20.0 && prevWin >= 60) {
+    // 3. Interesting / Tricky (!?): Creative sacrifice keeping playable equality
+    if (isSacrifice && currWin >= 45 && currWin < 60 && winDrop <= 3.0) {
+      return { type: 'interesting', label: 'Khó nhằn', icon: '!?', colorClass: 'badge-interesting', color: '#a855f7' };
+    }
+
+    // 4. Miss (✕): Missed forced mate OR missed crushing winning blow (prevWin >= 72%) while staying >= 42%
+    if (missedMate) {
+      return { type: 'miss', label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', color: '#ef4444' };
+    }
+    if (prevWin >= 72 && winDrop >= 18.0 && currWin >= 42) {
       return { type: 'miss', label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', color: '#ef4444' };
     }
 
-    // 4. Blunder (??): >= 20% win-chance drop (fatal mistake giving away the game)
+    // 5. Blunder (??): >= 20% win-chance drop (fatal mistake losing winning edge or falling into defeat)
     if (winDrop >= 20.0) {
       return { type: 'blunder', label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', color: '#dc2626' };
     }
 
-    // 5. Mistake (?): 10% - 20% drop (significant error but not game-losing immediately)
+    // 6. Mistake (?): 10% - 20% drop (significant error but not immediately fatal)
     if (winDrop >= 10.0) {
       return { type: 'mistake', label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', color: '#f97316' };
     }
 
-    // 6. Inaccuracy (?!): 4.0% - 10% drop (suboptimal but not critical)
+    // 7. Inaccuracy (?!): 4.0% - 10% drop (suboptimal but not critical)
     if (winDrop >= 4.0) {
       return { type: 'inaccuracy', label: 'Không chính xác', icon: '?!', colorClass: 'badge-inaccuracy', color: '#eab308' };
     }
 
-    // 7. Best (★): Exact best engine move with minimal drop (<= 1.5%)
+    // 8. Best (★): Exact best engine move with minimal drop (<= 1.5%)
     if (isPlayerBest && winDrop <= 1.5) {
       return { type: 'best', label: 'Tốt nhất', icon: '★', colorClass: 'badge-best', color: '#81b64c' };
     }
 
-    // 8. Excellent / Good (👍): Small drop (<= 2.5%) — Chess.com "Tuyệt vời"
+    // 9. Excellent / Good (👍): Small drop (<= 2.5%) — Chess.com "Tuyệt vời"
     if (winDrop <= 2.5) {
       return { type: 'good', label: 'Tuyệt vời', icon: '👍', colorClass: 'badge-good', color: '#81b64c' };
     }
 
-    // 9. Solid / OK (✓): Minor drop (2.5% - 4.0%) — Chess.com "Tốt"
+    // 10. Solid / OK (✓): Minor drop (2.5% - 4.0%) — Chess.com "Tốt"
     return { type: 'solid', label: 'Tốt', icon: '✓', colorClass: 'badge-solid', color: '#81b64c' };
+  }
+
+  // Chess.com Game Rating anchored on match average Elo & Accuracy
+  static calculatePerformanceRating(avgElo, accuracy) {
+    const baseAvg = Number(avgElo) || 1500;
+    const acc = Math.max(0, Math.min(100, parseFloat(accuracy) || 50));
+    let raw;
+    if (acc >= 85) {
+      raw = baseAvg + (acc - 85) * 25;
+    } else {
+      raw = 180 + Math.max(0, baseAvg - 180) * Math.pow(acc / 85, 2.5);
+    }
+    return Math.max(100, Math.min(3600, Math.round(raw / 50) * 50));
+  }
+
+  // Authentic 11-tier breakdown table matching Chess.com UI
+  static buildBreakdown(breakdownCounts) {
+    return [
+      { label: 'Thiên tài', icon: '!!', colorClass: 'badge-brilliant', w: breakdownCounts.w.brilliant || 0, b: breakdownCounts.b.brilliant || 0 },
+      { label: 'Tuyệt', icon: '!', colorClass: 'badge-great', w: breakdownCounts.w.great || 0, b: breakdownCounts.b.great || 0 },
+      { label: 'Khó nhằn', icon: '!?', colorClass: 'badge-interesting', w: breakdownCounts.w.interesting || 0, b: breakdownCounts.b.interesting || 0 },
+      { label: 'Chủ đề sách', icon: '📖', colorClass: 'badge-book', w: breakdownCounts.w.book || 0, b: breakdownCounts.b.book || 0 },
+      { label: 'Tốt nhất', icon: '★', colorClass: 'badge-best', w: breakdownCounts.w.best || 0, b: breakdownCounts.b.best || 0 },
+      { label: 'Tuyệt vời', icon: '👍', colorClass: 'badge-good', w: breakdownCounts.w.good || 0, b: breakdownCounts.b.good || 0 },
+      { label: 'Tốt', icon: '✓', colorClass: 'badge-solid', w: breakdownCounts.w.solid || 0, b: breakdownCounts.b.solid || 0 },
+      { label: 'Không chính xác', icon: '?!', colorClass: 'badge-inaccuracy', w: breakdownCounts.w.inaccuracy || 0, b: breakdownCounts.b.inaccuracy || 0 },
+      { label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', w: breakdownCounts.w.mistake || 0, b: breakdownCounts.b.mistake || 0 },
+      { label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', w: breakdownCounts.w.miss || 0, b: breakdownCounts.b.miss || 0 },
+      { label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', w: breakdownCounts.w.blunder || 0, b: breakdownCounts.b.blunder || 0 }
+    ];
+  }
+
+  // Per-phase evaluation from actual ply classifications
+  static calculatePhaseGrades(moves, moveCommentaries) {
+    const scoreSlice = (startPly, endPly, colorChar) => {
+      let mistakes = 0, blunders = 0, inaccuracies = 0, greats = 0, bests = 0, total = 0;
+      for (let idx = startPly - 1; idx < Math.min(endPly, moves.length); idx++) {
+        if (idx < 0 || !moves[idx] || moves[idx].color !== colorChar) continue;
+        const rev = moveCommentaries[idx + 1];
+        if (!rev) continue;
+        total++;
+        if (rev.badgeClass === 'badge-blunder' || rev.badgeClass === 'badge-miss') blunders++;
+        else if (rev.badgeClass === 'badge-mistake') mistakes++;
+        else if (rev.badgeClass === 'badge-inaccuracy') inaccuracies++;
+        else if (rev.badgeClass === 'badge-great' || rev.badgeClass === 'badge-brilliant') greats++;
+        else if (rev.badgeClass === 'badge-best') bests++;
+      }
+      if (total === 0) return '—';
+      if (blunders >= 2 || mistakes >= 3) return { icon: '?', colorClass: 'icon-mistake' };
+      if (mistakes >= 1 || blunders >= 1 || inaccuracies >= 2) return { icon: '?!', colorClass: 'icon-inaccuracy' };
+      if (greats > 0 || bests >= Math.ceil(total * 0.5)) return { icon: '👍', colorClass: 'icon-good' };
+      return { icon: '✓', colorClass: 'icon-good' };
+    };
+
+    const tacticalGrade = (colorChar) => {
+      let blunders = 0, misses = 0, mistakes = 0, greats = 0;
+      moves.forEach((m, idx) => {
+        if (m.color !== colorChar) return;
+        const rev = moveCommentaries[idx + 1];
+        if (!rev) return;
+        if (rev.badgeClass === 'badge-blunder') blunders++;
+        else if (rev.badgeClass === 'badge-miss') misses++;
+        else if (rev.badgeClass === 'badge-mistake') mistakes++;
+        else if (rev.badgeClass === 'badge-great' || rev.badgeClass === 'badge-brilliant') greats++;
+      });
+      if (blunders >= 3) return { icon: '?', colorClass: 'icon-mistake' };
+      if (blunders >= 2 || (blunders + misses) >= 4 || mistakes >= 4) return { icon: '?!', colorClass: 'icon-inaccuracy' };
+      if (greats > 0 && blunders === 0) return { icon: '👍', colorClass: 'icon-good' };
+      return { icon: '✓', colorClass: 'icon-good' };
+    };
+
+    const reachedEndgame = moves.length >= 46;
+    return [
+      { label: 'Khai cuộc', w: scoreSlice(1, 16, 'w'), b: scoreSlice(1, 16, 'b') },
+      { label: 'Các chiến lược', w: scoreSlice(17, 45, 'w'), b: scoreSlice(17, 45, 'b') },
+      { label: 'Chiến thuật', w: tacticalGrade('w'), b: tacticalGrade('b') },
+      {
+        label: 'Tàn cuộc',
+        w: reachedEndgame ? scoreSlice(46, moves.length, 'w') : '—',
+        b: reachedEndgame ? scoreSlice(46, moves.length, 'b') : '—'
+      }
+    ];
   }
 
   // Parse clocks from PGN comments (supports sub-second tenths under 20s, e.g. 0:12.5, 0:01.1)
@@ -1590,7 +1677,7 @@ export class GameReviewManager {
     // Evaluate ALL positions with Stockfish depth 18 (Chess.com parity — matches CAPS2 engine depth)
     // We need eval BEFORE each move to know "best available" and AFTER to know "player's result"
     const SF_DEPTH = metadata.depth || 18;
-    const defaultMaxTime = metadata.maxTimeMs || 70;
+    const defaultMaxTime = metadata.maxTimeMs || 50;
     const sfResults = []; // sfResults[i] = eval for fens[i]
     const STARTING_FEN_CLEAN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -';
 
@@ -1613,8 +1700,10 @@ export class GameReviewManager {
       }
       if (onProgress) onProgress(i, totalMoves + 1);
 
-      // Yield to browser main event loop after every move to keep CDP and UI 100% responsive
-      await new Promise(resolve => setTimeout(resolve, 8));
+      // Cooperative yield every 4 plies to keep UI responsive without adding 8ms * totalMoves idle latency
+      if (i > 0 && i % 4 === 0) {
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
 
       // Instant 0ms shortcut for standard initial starting position
       if (i === 0 && fens[0].startsWith(STARTING_FEN_CLEAN)) {
@@ -1687,12 +1776,12 @@ export class GameReviewManager {
       // Smart adaptive time budgeting based on game length to guarantee lightning-fast review
       let adaptiveMaxTime = defaultMaxTime;
       if (totalMoves > 120) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 35);
+        adaptiveMaxTime = Math.min(defaultMaxTime, 25);
       } else if (totalMoves > 70) {
-        adaptiveMaxTime = Math.min(defaultMaxTime, 50);
+        adaptiveMaxTime = Math.min(defaultMaxTime, 35);
       }
 
-      let posMaxTime = isLopsided ? 20 : adaptiveMaxTime;
+      let posMaxTime = isLopsided ? 15 : adaptiveMaxTime;
       let posDepth = isLopsided ? 10 : SF_DEPTH;
 
       try {
@@ -1712,8 +1801,8 @@ export class GameReviewManager {
     // --- Now build commentaries with STOCKFISH evals ---
     const moveCommentaries = {};
     const breakdownCounts = {
-      w: { brilliant: 0, great: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 },
-      b: { brilliant: 0, great: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
+      w: { brilliant: 0, great: 0, interesting: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 },
+      b: { brilliant: 0, great: 0, interesting: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
     };
     const accuracies = { w: [], b: [] };
 
@@ -1849,7 +1938,14 @@ export class GameReviewManager {
         }
       }
 
-      const classification = this.classifyMove(prevWin, currWin, isSacrifice, isBook, isGreat, playerMatchesBest);
+      // Detect missed forced mate (Chess.com Miss ✕ when player misses forced mate in winning attack)
+      const hadForcedMate = evalBefore.isMate && ((side === 'w' && evalBefore.mateInWhite > 0) || (side === 'b' && evalBefore.mateInWhite < 0));
+      const keptForcedMate = evalAfter.isMate && ((side === 'w' && evalAfter.mateInWhite > 0) || (side === 'b' && evalAfter.mateInWhite < 0));
+      const missedMate = !isBook && hadForcedMate && !m.san.includes('#') && (
+        !keptForcedMate || (!playerMatchesBest && Math.abs(evalAfter.mateInWhite || 99) > Math.abs(evalBefore.mateInWhite || 0))
+      );
+
+      const classification = this.classifyMove(prevWin, currWin, isSacrifice, isBook, isGreat, playerMatchesBest, missedMate);
 
       if (breakdownCounts[side][classification.type] !== undefined) {
         breakdownCounts[side][classification.type]++;
@@ -2017,51 +2113,18 @@ export class GameReviewManager {
 
     const wRating = (metadata.players?.white?.rating) || 1500;
     const bRating = (metadata.players?.black?.rating) || 1500;
+    const avgElo = (Number(wRating) + Number(bRating)) / 2;
     let perfWhite = (metadata.performanceRating?.white) ? metadata.performanceRating.white : null;
     let perfBlack = (metadata.performanceRating?.black) ? metadata.performanceRating.black : null;
     if (!perfWhite) {
-      perfWhite = Math.max(100, Math.round(wRating + (parseFloat(finalWhiteAcc) - 75) * 20));
+      perfWhite = this.calculatePerformanceRating(avgElo, finalWhiteAcc);
     }
     if (!perfBlack) {
-      perfBlack = Math.max(100, Math.round(bRating + (parseFloat(finalBlackAcc) - 75) * 20));
+      perfBlack = this.calculatePerformanceRating(avgElo, finalBlackAcc);
     }
 
-    const breakdown = [
-      { label: 'Thiên tài', icon: '!!', colorClass: 'badge-brilliant', w: breakdownCounts.w.brilliant || 0, b: breakdownCounts.b.brilliant || 0 },
-      { label: 'Tuyệt', icon: '!', colorClass: 'badge-great', w: breakdownCounts.w.great || 0, b: breakdownCounts.b.great || 0 },
-      { label: 'Chủ đề sách', icon: '📖', colorClass: 'badge-book', w: breakdownCounts.w.book || 0, b: breakdownCounts.b.book || 0 },
-      { label: 'Tốt nhất', icon: '★', colorClass: 'badge-best', w: breakdownCounts.w.best || 0, b: breakdownCounts.b.best || 0 },
-      { label: 'Tuyệt vời', icon: '👍', colorClass: 'badge-good', w: breakdownCounts.w.good || 0, b: breakdownCounts.b.good || 0 },
-      { label: 'Tốt', icon: '✓', colorClass: 'badge-solid', w: breakdownCounts.w.solid || 0, b: breakdownCounts.b.solid || 0 },
-      { label: 'Không chính xác', icon: '?!', colorClass: 'badge-inaccuracy', w: breakdownCounts.w.inaccuracy || 0, b: breakdownCounts.b.inaccuracy || 0 },
-      { label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', w: breakdownCounts.w.mistake || 0, b: breakdownCounts.b.mistake || 0 },
-      { label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', w: breakdownCounts.w.miss || 0, b: breakdownCounts.b.miss || 0 },
-      { label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', w: breakdownCounts.w.blunder || 0, b: breakdownCounts.b.blunder || 0 }
-    ];
-
-    const reachedEndgame = moves.length >= 50;
-    const phases = [
-      {
-        label: 'Khai cuộc',
-        w: { icon: breakdownCounts.w.blunder > 0 ? '?' : '✓', colorClass: breakdownCounts.w.blunder > 0 ? 'icon-mistake' : 'icon-good' },
-        b: { icon: breakdownCounts.b.blunder > 0 ? '?' : '✓', colorClass: breakdownCounts.b.blunder > 0 ? 'icon-mistake' : 'icon-good' }
-      },
-      {
-        label: 'Các chiến lược',
-        w: { icon: breakdownCounts.w.great > 0 ? '👍' : '✓', colorClass: 'icon-good' },
-        b: { icon: breakdownCounts.b.great > 0 ? '👍' : '✓', colorClass: 'icon-good' }
-      },
-      {
-        label: 'Chiến thuật',
-        w: { icon: breakdownCounts.w.best > 5 ? '★' : '✓', colorClass: 'icon-good' },
-        b: { icon: breakdownCounts.b.best > 5 ? '★' : '✓', colorClass: 'icon-good' }
-      },
-      {
-        label: 'Tàn cuộc',
-        w: reachedEndgame ? { icon: '✓', colorClass: 'icon-good' } : '—',
-        b: reachedEndgame ? { icon: '✓', colorClass: 'icon-good' } : '—'
-      }
-    ];
+    const breakdown = this.buildBreakdown(breakdownCounts);
+    const phases = this.calculatePhaseGrades(moves, moveCommentaries);
 
     const summaryVi = openingInfo && openingInfo.eco !== 'A00'
       ? `Ván đấu bắt đầu với ${openingInfo.nameVi} (${openingInfo.eco}). Cả hai kỳ thủ đã cống hiến một thế trận đầy kịch tính!`
@@ -2101,8 +2164,8 @@ export class GameReviewManager {
     const openingInfo = detectOpening(moves);
     const moveCommentaries = {};
     const breakdownCounts = {
-      w: { brilliant: 0, great: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 },
-      b: { brilliant: 0, great: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
+      w: { brilliant: 0, great: 0, interesting: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 },
+      b: { brilliant: 0, great: 0, interesting: 0, book: 0, best: 0, good: 0, solid: 0, inaccuracy: 0, mistake: 0, miss: 0, blunder: 0 }
     };
 
     let prevWhiteWinChance = 52;
@@ -2421,54 +2484,20 @@ export class GameReviewManager {
     // Dynamic Estimated Elo / Performance Rating (Chess.com Parity)
     const wRating = (metadata.players && metadata.players.white && metadata.players.white.rating) || 1500;
     const bRating = (metadata.players && metadata.players.black && metadata.players.black.rating) || 1500;
+    const avgElo = (Number(wRating) + Number(bRating)) / 2;
 
     let perfWhite = (metadata.performanceRating && metadata.performanceRating.white) ? metadata.performanceRating.white : null;
     let perfBlack = (metadata.performanceRating && metadata.performanceRating.black) ? metadata.performanceRating.black : null;
     if (!perfWhite) {
-      perfWhite = Math.max(100, Math.round(wRating + (parseFloat(finalWhiteAcc) - 75) * 20));
+      perfWhite = this.calculatePerformanceRating(avgElo, finalWhiteAcc);
     }
     if (!perfBlack) {
-      perfBlack = Math.max(100, Math.round(bRating + (parseFloat(finalBlackAcc) - 75) * 20));
+      perfBlack = this.calculatePerformanceRating(avgElo, finalBlackAcc);
     }
 
-    // Breakdown formatted for Chess.com Review table (All 10 Categories matching Image 4)
-    const breakdown = [
-      { label: 'Thiên tài', icon: '!!', colorClass: 'badge-brilliant', w: breakdownCounts.w.brilliant || 0, b: breakdownCounts.b.brilliant || 0 },
-      { label: 'Tuyệt', icon: '!', colorClass: 'badge-great', w: breakdownCounts.w.great || 0, b: breakdownCounts.b.great || 0 },
-      { label: 'Chủ đề sách', icon: '📖', colorClass: 'badge-book', w: breakdownCounts.w.book || 0, b: breakdownCounts.b.book || 0 },
-      { label: 'Tốt nhất', icon: '★', colorClass: 'badge-best', w: breakdownCounts.w.best || 0, b: breakdownCounts.b.best || 0 },
-      { label: 'Tuyệt vời', icon: '👍', colorClass: 'badge-good', w: breakdownCounts.w.good || 0, b: breakdownCounts.b.good || 0 },
-      { label: 'Tốt', icon: '✓', colorClass: 'badge-solid', w: breakdownCounts.w.solid || 0, b: breakdownCounts.b.solid || 0 },
-      { label: 'Không chính xác', icon: '?!', colorClass: 'badge-inaccuracy', w: breakdownCounts.w.inaccuracy || 0, b: breakdownCounts.b.inaccuracy || 0 },
-      { label: 'Sai lầm', icon: '?', colorClass: 'badge-mistake', w: breakdownCounts.w.mistake || 0, b: breakdownCounts.b.mistake || 0 },
-      { label: 'Bỏ lỡ', icon: '✕', colorClass: 'badge-miss', w: breakdownCounts.w.miss || 0, b: breakdownCounts.b.miss || 0 },
-      { label: 'Nước sai lầm ngớ ngẩn', icon: '??', colorClass: 'badge-blunder', w: breakdownCounts.w.blunder || 0, b: breakdownCounts.b.blunder || 0 }
-    ];
-
-    // Dynamic Endgame evaluation based on game length
-    const reachedEndgame = moves.length >= 50;
-    const phases = [
-      {
-        label: 'Khai cuộc',
-        w: { icon: breakdownCounts.w.blunder > 0 ? '?' : '✓', colorClass: breakdownCounts.w.blunder > 0 ? 'icon-mistake' : 'icon-good' },
-        b: { icon: breakdownCounts.b.blunder > 0 ? '?' : '✓', colorClass: breakdownCounts.b.blunder > 0 ? 'icon-mistake' : 'icon-good' }
-      },
-      {
-        label: 'Các chiến lược',
-        w: { icon: breakdownCounts.w.great > 0 ? '👍' : '✓', colorClass: 'icon-good' },
-        b: { icon: breakdownCounts.b.great > 0 ? '👍' : '✓', colorClass: 'icon-good' }
-      },
-      {
-        label: 'Chiến thuật',
-        w: { icon: breakdownCounts.w.best > 5 ? '★' : '✓', colorClass: 'icon-good' },
-        b: { icon: breakdownCounts.b.best > 5 ? '★' : '✓', colorClass: 'icon-good' }
-      },
-      {
-        label: 'Tàn cuộc',
-        w: reachedEndgame ? { icon: '✓', colorClass: 'icon-good' } : '—',
-        b: reachedEndgame ? { icon: '✓', colorClass: 'icon-good' } : '—'
-      }
-    ];
+    // Breakdown & Phase evaluations formatted for Chess.com Review table (All 11 Categories)
+    const breakdown = this.buildBreakdown(breakdownCounts);
+    const phases = this.calculatePhaseGrades(moves, moveCommentaries);
 
     const summaryVi = openingInfo && openingInfo.eco !== 'A00'
       ? `Ván đấu bắt đầu với ${openingInfo.nameVi} (${openingInfo.eco}). Cả hai kỳ thủ đã cống hiến một thế trận đầy kịch tính!`

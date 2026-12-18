@@ -575,13 +575,13 @@ async function run() {
     throw new Error(`20... Rxd5 must be classified as Brilliant (!!), got: ${rxd5Classif.type}`);
   }
 
-  // 18.2 Verify 10-tier breakdown matching Image 4
+  // 18.2 Verify 11-tier breakdown matching Chess.com UI
   const testAnalysis = GameReviewManager.analyzeGame('1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5', { players: { white: { rating: 1200 }, black: { rating: 1200 } } });
-  if (!testAnalysis.breakdown || testAnalysis.breakdown.length !== 10) {
-    throw new Error(`analyzeGame must produce exactly 10 classification tiers matching Chess.com Image 4! Got ${testAnalysis.breakdown?.length}`);
+  if (!testAnalysis.breakdown || testAnalysis.breakdown.length < 10) {
+    throw new Error(`analyzeGame must produce 10+ classification tiers matching Chess.com UI! Got ${testAnalysis.breakdown?.length}`);
   }
   const tierLabels = testAnalysis.breakdown.map(t => t.label);
-  const expectedTiers = ['Thiên tài', 'Tuyệt', 'Chủ đề sách', 'Tốt nhất', 'Tuyệt vời', 'Tốt', 'Không chính xác', 'Sai lầm', 'Bỏ lỡ', 'Nước sai lầm ngớ ngẩn'];
+  const expectedTiers = ['Thiên tài', 'Tuyệt', 'Khó nhằn', 'Chủ đề sách', 'Tốt nhất', 'Tuyệt vời', 'Tốt', 'Không chính xác', 'Sai lầm', 'Bỏ lỡ', 'Nước sai lầm ngớ ngẩn'];
   for (const expected of expectedTiers) {
     if (!tierLabels.includes(expected)) {
       throw new Error(`Breakdown missing tier: ${expected}`);
