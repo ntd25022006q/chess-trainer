@@ -1,11 +1,9 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.5';
-import { ChessBoardUI } from './board.js?v=10.5';
-import { chessAudio } from './audio.js?v=10.5';
-import { FEATURED_GAME_184609437048, FEATURED_GAME_173033536202, FEATURED_GAME_187075766028 } from './gameData.js?v=10.5';
-import { AdvantageChart } from './chart.js?v=10.5';
-import { GameReviewManager } from './gameReview.js?v=10.5';
-import { chessComApi } from './chessComApi.js?v=10.5';
+import { StockfishEngine } from './engine.js?v=10.6';
+import { ChessBoardUI } from './board.js?v=10.6';
+import { chessAudio } from './audio.js?v=10.6';
+import { AdvantageChart } from './chart.js?v=10.6';
+import { GameReviewManager } from './gameReview.js?v=10.6';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -41,7 +39,11 @@ class ChessTrainerApp {
     this.moveReviews = [];
     this.isPlayingAuto = false;
     this.autoPlayInterval = null;
-    this.voiceEnabled = true;
+    this.settings = this.loadSettings();
+    this.voiceEnabled = this.settings.voiceEnabled;
+    this.isRetryMode = false;
+    this._retryFailedIndex = null;
+    this._retryExpectedBest = null;
     this._sfSessionId = 0;
     this._sfSessionCancelled = false;
     this._sfReviewCache = new Map();
@@ -50,12 +52,12 @@ class ChessTrainerApp {
   }
 
   init() {
-    // 1. Initialize Board (Read-only review board - no manual moves, only authentic game review analysis)
+    // 1. Initialize Interactive Review Board (supports walkthrough + Retry Mistake + sandbox exploration)
     const container = document.getElementById('boardContainer');
     this.board = new ChessBoardUI(container, {
       orientation: 'white',
-      onMoveAttempt: null,
-      onSquareSelect: null
+      onMoveAttempt: (from, to, promo) => this.handlePlayerMove(from, to, promo),
+      onSquareSelect: (sq) => this.handleSquareSelect(sq)
     });
 
     // 2. Initialize Advantage Charts with click callbacks
@@ -65,8 +67,9 @@ class ChessTrainerApp {
     });
     this.walkthroughChart.init((idx) => this.jumpToMove(idx));
 
-    // 3. Bind UI Events
+    // 3. Bind UI Events & Apply Saved Settings
     this.bindEvents();
+    this.applySettingsToUI();
 
     // 4. Initialize Engine & Multi-PV Analysis Callback
     this.engine.onReadyCallback = () => {
@@ -183,6 +186,15 @@ class ChessTrainerApp {
       urlInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') triggerAnalyze();
       });
+      urlInput.addEventListener('paste', () => {
+        if (!this.settings?.autoPaste) return;
+        setTimeout(() => {
+          const val = urlInput.value.trim();
+          if (val && /chess\.com\/.*(?:game\/live|game\/daily|live|daily)|\d{6,}/i.test(val)) {
+            this.importFromUrl(val);
+          }
+        }, 25);
+      });
     }
 
     // Realtime Chess.com Sync Stream + Live Pull Button
@@ -254,17 +266,21 @@ class ChessTrainerApp {
     const overviewMute = document.getElementById('btnSoundOverview');
     if (overviewMute) {
       overviewMute.addEventListener('click', () => {
-        chessAudio.enabled = !chessAudio.enabled;
-        overviewMute.classList.toggle('muted', !chessAudio.enabled);
+        const nextSound = !chessAudio.enabled;
+        this.settings.soundEnabled = nextSound;
+        this.saveSettings();
+        this.applySettingsToUI();
       });
     }
 
     const walkthroughMute = document.getElementById('btnSoundWalkthrough');
     if (walkthroughMute) {
       walkthroughMute.addEventListener('click', () => {
-        this.voiceEnabled = !this.voiceEnabled;
-        chessAudio.enabled = this.voiceEnabled;
-        walkthroughMute.classList.toggle('muted', !this.voiceEnabled);
+        const nextVoice = !this.voiceEnabled;
+        this.settings.voiceEnabled = nextVoice;
+        this.settings.soundEnabled = nextVoice;
+        this.saveSettings();
+        this.applySettingsToUI();
         if (this.voiceEnabled) {
           const rev = (this.currentMoveIndex > 0 && this.moveReviews) ? this.moveReviews[this.currentMoveIndex - 1] : null;
           if (rev) this.speakCommentary(`${rev.san}. ${rev.en || rev.vi}`);
@@ -274,6 +290,80 @@ class ChessTrainerApp {
         }
       });
     }
+
+    // Settings Modal Triggers & Controls
+    document.getElementById('btnSettingsOverview')?.addEventListener('click', () => this.openSettingsModal());
+    document.getElementById('btnSettingsWalkthrough')?.addEventListener('click', () => this.openSettingsModal());
+    document.getElementById('btnCloseSettingsModal')?.addEventListener('click', () => this.closeSettingsModal());
+    const settingsModal = document.getElementById('settingsModal');
+    if (settingsModal) {
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) this.closeSettingsModal();
+      });
+    }
+
+    document.querySelectorAll('.theme-swatch-btn[data-board-theme]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const theme = btn.dataset.boardTheme || 'green';
+        this.settings.boardTheme = theme;
+        this.saveSettings();
+        this.applyBoardTheme(theme);
+      });
+    });
+
+    document.getElementById('selectEngineDepth')?.addEventListener('change', (e) => {
+      this.settings.engineDepth = parseInt(e.target.value, 10) || 18;
+      this.saveSettings();
+      this.showToast(`Đã đặt độ sâu Stockfish 19: Depth ${this.settings.engineDepth}`, 'info', 2500);
+    });
+
+    const bindSettingToggle = (id, key) => {
+      document.getElementById(id)?.addEventListener('change', (e) => {
+        this.settings[key] = !!e.target.checked;
+        this.saveSettings();
+        this.applySettingsToUI();
+      });
+    };
+    bindSettingToggle('toggleSoundEffects', 'soundEnabled');
+    bindSettingToggle('toggleCoachVoice', 'voiceEnabled');
+    bindSettingToggle('toggleShowArrows', 'showArrows');
+    bindSettingToggle('toggleAutoPaste', 'autoPaste');
+
+    document.getElementById('btnCopyPgn')?.addEventListener('click', () => {
+      const pgnText = this.currentGame?.pgn || this.chess.pgn();
+      if (!pgnText) {
+        this.showToast('Chưa có dữ liệu PGN để sao chép.', 'error');
+        return;
+      }
+      this._copyTextToClipboard(pgnText, '✓ Đã sao chép PGN ván đấu vào bộ nhớ tạm!');
+    });
+
+    document.getElementById('btnCopyFen')?.addEventListener('click', () => {
+      const fenText = this.chess?.fen();
+      if (!fenText) return;
+      this._copyTextToClipboard(fenText, '✓ Đã sao chép FEN bàn cờ hiện tại!');
+    });
+
+    // Clickable Breakdown Table Stats -> Jump directly to matching Mistake / Miss / Blunder / Brilliant move
+    document.getElementById('classificationTableBody')?.addEventListener('click', (e) => {
+      const cell = e.target.closest('.col-stat.clickable-stat');
+      if (!cell || !this.moveReviews?.length) return;
+      const targetBadge = cell.dataset.badgeClass;
+      const targetSide = cell.dataset.side;
+      if (!targetBadge || !targetSide) return;
+
+      const startIdx = (this.currentView === 'review-walkthrough' && this.currentMoveIndex > 0) ? this.currentMoveIndex : 0;
+      for (let offset = 1; offset <= this.moveReviews.length; offset++) {
+        const idx = (startIdx - 1 + offset) % this.moveReviews.length;
+        const rev = this.moveReviews[idx];
+        const side = (rev.ply % 2 === 1) ? 'w' : 'b';
+        if (rev.badgeClass === targetBadge && side === targetSide) {
+          this.switchView('review-walkthrough');
+          this.jumpToMove(rev.ply);
+          return;
+        }
+      }
+    });
 
     // Click coach avatar / speech bubble to re-hear commentary
     const coachBubbleEl = document.querySelector('.coach-move-speech-card');
@@ -380,6 +470,9 @@ class ChessTrainerApp {
       });
     }
 
+    // Retry Mistake Button ("↻ Thử lại") - Chess.com 1:1 Parity
+    document.getElementById('btnRetryMove')?.addEventListener('click', () => this.startRetryMode());
+
     // Trial Mode Return Main Line Button ("▶ Quay lại") - Matches Image 2
     const btnReturnMainLine = document.getElementById('btnReturnMainLine');
     if (btnReturnMainLine) {
@@ -441,23 +534,26 @@ class ChessTrainerApp {
       btnShare.addEventListener('click', () => {
         const gameId = this.currentGame?.gameId || '184609437048';
         const shareUrl = `${window.location.origin}/game/live/${gameId}`;
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(shareUrl).then(() => {
-            this.showToast('✓ Đã sao chép liên kết phân tích vào bộ nhớ tạm!', 'success');
-          }).catch(() => {
-            this.showToast(`Liên kết phân tích: ${shareUrl}`, 'info', 5000);
-          });
-        } else {
-          this.showToast(`Liên kết phân tích: ${shareUrl}`, 'info', 5000);
-        }
+        this._copyTextToClipboard(shareUrl, '✓ Đã sao chép liên kết phân tích vào bộ nhớ tạm!');
       });
     }
 
-    // Keyboard shortcuts (Chess.com 1:1 Parity: Arrow keys, Space, X)
+    // Keyboard shortcuts (Chess.com 1:1 Parity: Arrow keys, Space, X, R, Esc)
     window.addEventListener('keydown', (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (e.key === 'Escape') {
+        this.closeSettingsModal();
+        this.hideGameEndModal();
+        return;
+      }
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
       if (e.key === 'x' || e.key === 'X') {
         this.flipBoard();
+      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const btnRetry = document.getElementById('btnRetryMove');
+        if (btnRetry && !btnRetry.classList.contains('hidden')) {
+          e.preventDefault();
+          this.startRetryMode();
+        }
       } else if (e.key === 'ArrowLeft' || e.key === 'j') {
         e.preventDefault();
         this.stopAutoPlay();
@@ -615,42 +711,6 @@ class ChessTrainerApp {
       if (tabOverview) tabOverview.classList.remove('active');
       setTimeout(() => this.walkthroughChart.draw(this.currentMoveIndex), 20);
     }
-  }
-
-  getFlagEmoji(countryOrCode) {
-    if (!countryOrCode) return '🏳️';
-    if (/[\uD83C][\uDDE6-\uDDFF]/.test(countryOrCode)) return countryOrCode;
-    const flagMap = {
-      'Norway': '🇳🇴', 'NO': '🇳🇴',
-      'Bulgaria': '🇧🇬', 'BG': '🇧🇬',
-      'Ukraine': '🇺🇦', 'UA': '🇺🇦',
-      'United States': '🇺🇸', 'US': '🇺🇸', 'USA': '🇺🇸',
-      'India': '🇮🇳', 'IN': '🇮🇳',
-      'Russia': '🇷🇺', 'RU': '🇷🇺',
-      'Vietnam': '🇻🇳', 'VN': '🇻🇳',
-      'Germany': '🇩🇪', 'DE': '🇩🇪',
-      'France': '🇫🇷', 'FR': '🇫🇷',
-      'China': '🇨🇳', 'CN': '🇨🇳',
-      'Spain': '🇪🇸', 'ES': '🇪🇸',
-      'Brazil': '🇧🇷', 'BR': '🇧🇷',
-      'Canada': '🇨🇦', 'CA': '🇨🇦',
-      'United Kingdom': '🇬🇧', 'GB': '🇬🇧', 'EN': '🏴󠁧󠁢󠁥󠁮󠁧󠁿',
-      'Poland': '🇵🇱', 'PL': '🇵🇱',
-      'Italy': '🇮🇹', 'IT': '🇮🇹',
-      'Netherlands': '🇳🇱', 'NL': '🇳🇱',
-      'Sweden': '🇸🇪', 'SE': '🇸🇪',
-      'Armenia': '🇦🇲', 'AM': '🇦🇲',
-      'Uzbekistan': '🇺🇿', 'UZ': '🇺🇿',
-      'Azerbaijan': '🇦🇿', 'AZ': '🇦🇿',
-      'Israel': '🇮🇱', 'IL': '🇮🇱'
-    };
-    if (flagMap[countryOrCode]) return flagMap[countryOrCode];
-    const trimmed = countryOrCode.trim().toUpperCase();
-    if (flagMap[trimmed]) return flagMap[trimmed];
-    if (/^[A-Z]{2}$/.test(trimmed)) {
-      return String.fromCodePoint(...trimmed.split('').map(c => 127397 + c.charCodeAt(0)));
-    }
-    return '🏳️';
   }
 
   getFlagHtml(countryOrCode) {
@@ -850,72 +910,6 @@ class ChessTrainerApp {
     if (!this.board) return;
     this.board.flip();
     this.updatePlayerCardDisplay();
-  }
-
-  // === STOCKFISH ANALYSIS PROGRESS BAR (Authentic Chess.com 1:1 Design) ===
-  _showAnalysisProgress(done, total) {
-    let overlay = document.getElementById('sfAnalysisOverlay');
-    if (!overlay) {
-      overlay = document.createElement('div');
-      overlay.id = 'sfAnalysisOverlay';
-      overlay.style.cssText = `
-        position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-        background: rgba(18, 17, 15, 0.88);
-        backdrop-filter: blur(8px);
-        -webkit-backdrop-filter: blur(8px);
-        z-index: 99999;
-        display: flex; align-items: center; justify-content: center;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Helvetica, Arial, sans-serif;
-        color: #fff;
-      `;
-      overlay.innerHTML = `
-        <div class="sf-review-modal-card" style="
-          text-align: center; width: 380px; max-width: 92vw;
-          padding: 32px 28px 24px;
-          background: #262522;
-          border-radius: 12px;
-          border: 1px solid #3d3a34;
-          box-shadow: 0 20px 48px rgba(0, 0, 0, 0.7);
-        ">
-          <div style="margin-bottom: 16px; display: flex; justify-content: center;">
-            <img src="/assets/chesscom-logo.svg" alt="Chess.com" width="46" height="46" style="animation: chessGlow 2s ease-in-out infinite;">
-          </div>
-          <div style="font-size: 18px; font-weight: 700; color: #ffffff; letter-spacing: -0.3px; margin-bottom: 6px;">Đang xem lại ván đấu...</div>
-          <div style="font-size: 13px; color: #9e9c98; margin-bottom: 22px; font-weight: 500;">Stockfish 19 NNUE • Đánh giá độ chính xác CAPS2</div>
-          <div style="background: #1b1917; border: 1px solid #312e2b; border-radius: 4px; height: 8px; overflow: hidden; margin-bottom: 12px;">
-            <div id="sfProgressBar" style="height: 100%; width: 0%; background: #81b64c; border-radius: 4px; transition: width 0.12s linear;"></div>
-          </div>
-          <div style="display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 600; padding: 0 2px;">
-            <span id="sfProgressText" style="color: #c3c2c1;">Đang khởi động engine...</span>
-            <span id="sfProgressPct" style="color: #81b64c; font-family: monospace; font-size: 13px;">0%</span>
-          </div>
-          <div style="margin-top: 18px; padding-top: 14px; border-top: 1px solid #312e2b; font-size: 11px; color: #73716d; display: flex; align-items: center; justify-content: center; gap: 6px;">
-            <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #81b64c;"></span>
-            <span>Phân tích tốc độ cao thời gian thực</span>
-          </div>
-        </div>
-      `;
-      document.body.appendChild(overlay);
-    }
-    overlay.style.display = 'flex';
-    const bar = document.getElementById('sfProgressBar');
-    const txt = document.getElementById('sfProgressText');
-    const pctEl = document.getElementById('sfProgressPct');
-    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
-    if (bar) bar.style.width = `${pct}%`;
-    if (pctEl) pctEl.textContent = `${pct}%`;
-    if (txt) {
-      if (total > 1) {
-        txt.textContent = `Nước ${done}/${total}`;
-      } else {
-        txt.textContent = 'Đang khởi động engine...';
-      }
-    }
-  }
-
-  _hideAnalysisProgress() {
-    const overlay = document.getElementById('sfAnalysisOverlay');
-    if (overlay) overlay.style.display = 'none';
   }
 
   updateEvalBarDisplay(evalText = null, winChance = null) {
@@ -1188,14 +1182,20 @@ class ChessTrainerApp {
     const statsTableBody = document.getElementById('classificationTableBody');
     if (!statsTableBody || !breakdown) return;
     statsTableBody.innerHTML = breakdown.map(item => {
-      const zeroW = (item.w === 0 || item.w === '0') ? 'zero-stat' : '';
-      const zeroB = (item.b === 0 || item.b === '0') ? 'zero-stat' : '';
+      const countW = parseInt(item.w, 10) || 0;
+      const countB = parseInt(item.b, 10) || 0;
+      const zeroW = countW === 0 ? 'zero-stat' : '';
+      const zeroB = countB === 0 ? 'zero-stat' : '';
+      const clickW = countW > 0 ? 'clickable-stat' : '';
+      const clickB = countB > 0 ? 'clickable-stat' : '';
+      const titleW = countW > 0 ? `title="Nhấn để chuyển tới nước ${item.label} của Trắng"` : '';
+      const titleB = countB > 0 ? `title="Nhấn để chuyển tới nước ${item.label} của Đen"` : '';
       return `
         <tr class="breakdown-row">
           <td class="col-label">${item.label}</td>
-          <td class="col-stat col-stat-w ${item.colorClass}-text ${zeroW}">${item.w}</td>
+          <td class="col-stat col-stat-w ${item.colorClass}-text ${zeroW} ${clickW}" data-badge-class="${item.colorClass}" data-side="w" ${titleW}>${item.w}</td>
           <td class="col-badge"><span class="badge-icon ${item.colorClass}">${item.icon}</span></td>
-          <td class="col-stat col-stat-b ${item.colorClass}-text ${zeroB}">${item.b}</td>
+          <td class="col-stat col-stat-b ${item.colorClass}-text ${zeroB} ${clickB}" data-badge-class="${item.colorClass}" data-side="b" ${titleB}>${item.b}</td>
         </tr>
       `;
     }).join('');
@@ -1370,7 +1370,10 @@ class ChessTrainerApp {
     // Synchronize this.chess state to this ply so user can click pieces and dots!
     this.chess.load(fen);
 
-    // Reset trial mode and arrows on navigation
+    // Reset trial & retry modes on navigation
+    this.isRetryMode = false;
+    this._retryFailedIndex = null;
+    this._retryExpectedBest = null;
     if (this.isTrialMode) {
       this.isTrialMode = false;
       this.trialMoves = [];
@@ -1498,10 +1501,15 @@ class ChessTrainerApp {
         }
 
         // Action Buttons: Restore normal state
+        const btnRetry = document.getElementById('btnRetryMove');
         const btnExplain = document.getElementById('btnExplainMove');
         const btnBest = document.getElementById('btnBestMove');
         const btnNext = document.getElementById('btnNextMove');
         const btnReturn = document.getElementById('btnReturnMainLine');
+        if (btnRetry) {
+          const canRetry = ['badge-inaccuracy', 'badge-mistake', 'badge-miss', 'badge-blunder'].includes(rev.badgeClass);
+          btnRetry.classList.toggle('hidden', !canRetry);
+        }
         if (btnExplain) btnExplain.classList.remove('hidden');
         if (btnNext) btnNext.classList.remove('hidden');
         if (btnReturn) btnReturn.classList.add('hidden');
@@ -1538,6 +1546,8 @@ class ChessTrainerApp {
         }
       }
     } else {
+      const btnRetry = document.getElementById('btnRetryMove');
+      if (btnRetry) btnRetry.classList.add('hidden');
       const bestRow = document.getElementById('bestMoveSuggestionRow');
       if (bestRow) bestRow.classList.add('hidden');
 
@@ -1823,7 +1833,9 @@ class ChessTrainerApp {
   // Non-blocking background Stockfish 19 deep refinement
   startStockfishRefinement(pgn, metadata = {}) {
     const sessionId = ++this._sfSessionId;
-    const cacheKey = this.currentGame?.gameId ? String(this.currentGame.gameId) : pgn.slice(0, 120);
+    const engineDepth = this.settings?.engineDepth || metadata.depth || 18;
+    const baseKey = this.currentGame?.gameId ? String(this.currentGame.gameId) : pgn.slice(0, 120);
+    const cacheKey = `${baseKey}_d${engineDepth}`;
 
     // Apply cached Stockfish 19 refinement instantaneously if already analyzed
     if (this._sfReviewCache && this._sfReviewCache.has(cacheKey)) {
@@ -1875,6 +1887,7 @@ class ChessTrainerApp {
       this.engine,
       {
         ...metadata,
+        depth: engineDepth,
         isCancelled: () => (sessionId !== this._sfSessionId || this._sfSessionCancelled)
       },
       (done, total) => {
@@ -1984,10 +1997,137 @@ class ChessTrainerApp {
     }
   }
 
-  handlePlayerMove(from, to, promo = 'q') {
-    // Disabled interactive trial mode per user request: only show game analysis moves
-    if (true) return;
+  loadSettings() {
+    const defaults = {
+      boardTheme: 'green',
+      engineDepth: 18,
+      soundEnabled: true,
+      voiceEnabled: true,
+      showArrows: true,
+      autoPaste: true
+    };
     try {
+      const raw = localStorage.getItem('deepchess_settings_v1');
+      if (!raw) return defaults;
+      const parsed = JSON.parse(raw);
+      return { ...defaults, ...(parsed && typeof parsed === 'object' ? parsed : {}) };
+    } catch {
+      return defaults;
+    }
+  }
+
+  saveSettings() {
+    try {
+      localStorage.setItem('deepchess_settings_v1', JSON.stringify(this.settings));
+    } catch {}
+  }
+
+  applyBoardTheme(theme = 'green') {
+    const validThemes = ['green', 'wood', 'blue', 'walnut'];
+    const safeTheme = validThemes.includes(theme) ? theme : 'green';
+    document.body.dataset.boardTheme = safeTheme;
+    document.querySelectorAll('.theme-swatch-btn[data-board-theme]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.boardTheme === safeTheme);
+    });
+  }
+
+  applySettingsToUI() {
+    const s = this.settings || this.loadSettings();
+    this.applyBoardTheme(s.boardTheme);
+    this.voiceEnabled = !!s.voiceEnabled;
+    chessAudio.enabled = !!s.soundEnabled;
+    if (this.board) {
+      this.board.toggleArrows(!!s.showArrows);
+    }
+
+    document.getElementById('btnSoundOverview')?.classList.toggle('muted', !s.soundEnabled);
+    document.getElementById('btnSoundWalkthrough')?.classList.toggle('muted', !s.voiceEnabled);
+
+    const depthSel = document.getElementById('selectEngineDepth');
+    if (depthSel) depthSel.value = String(s.engineDepth || 18);
+    const setChecked = (id, val) => {
+      const el = document.getElementById(id);
+      if (el) el.checked = !!val;
+    };
+    setChecked('toggleSoundEffects', s.soundEnabled);
+    setChecked('toggleCoachVoice', s.voiceEnabled);
+    setChecked('toggleShowArrows', s.showArrows);
+    setChecked('toggleAutoPaste', s.autoPaste);
+  }
+
+  openSettingsModal() {
+    this.applySettingsToUI();
+    document.getElementById('settingsModal')?.classList.remove('hidden');
+  }
+
+  closeSettingsModal() {
+    document.getElementById('settingsModal')?.classList.add('hidden');
+  }
+
+  _copyTextToClipboard(text, successMsg) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        this.showToast(successMsg, 'success');
+      }).catch(() => {
+        this.showToast(text, 'info', 5000);
+      });
+    } else {
+      this.showToast(text, 'info', 5000);
+    }
+  }
+
+  startRetryMode() {
+    if (this.currentMoveIndex < 1 || !this.moveReviews?.length) return;
+    const failedIdx = this.currentMoveIndex;
+    const rev = this.moveReviews[failedIdx - 1];
+    const preMoveIdx = failedIdx - 1;
+    if (!rev || !this.historyFens[preMoveIdx]) return;
+
+    this.stopAutoPlay();
+    if (this.currentView === 'review-overview') {
+      this.switchView('review-walkthrough');
+    }
+
+    this.jumpToMove(preMoveIdx);
+    this.isRetryMode = true;
+    this._retryFailedIndex = failedIdx;
+    this._retryExpectedBest = rev.bestMove || null;
+    this.board.clearArrows();
+
+    const pillTag = document.getElementById('walkthroughMovePill');
+    if (pillTag) {
+      pillTag.innerHTML = `<span class="badge-tag ${rev.badgeClass}">↻</span> Thử tìm nước tốt hơn`;
+    }
+    const coachText = document.getElementById('walkthroughCoachText');
+    if (coachText) {
+      const side = this.chess.turn();
+      coachText.innerHTML = `
+        Hãy kéo hoặc nhấn chọn quân trên bàn cờ để tìm nước tối ưu thay cho <strong>${formatSanWithSymbol(rev.san, side)}</strong>.<br>
+        <span class="sub-commentary">Nhấn <strong>"▶ Quay lại"</strong> để về ván đấu chính.</span>
+      `;
+    }
+
+    document.getElementById('btnRetryMove')?.classList.add('hidden');
+    document.getElementById('btnNextMove')?.classList.add('hidden');
+    document.getElementById('btnExplainMove')?.classList.add('hidden');
+    document.getElementById('btnBestMove')?.classList.add('hidden');
+    const btnReturn = document.getElementById('btnReturnMainLine');
+    if (btnReturn) {
+      btnReturn.classList.remove('hidden');
+      btnReturn.classList.remove('btn-return-dark-wide');
+    }
+  }
+
+  handlePlayerMove(from, to, promo = 'q') {
+    try {
+      // Validate move legality before modifying Trial/Retry state
+      const preChess = new Chess(this.chess.fen());
+      if (!preChess.move({ from, to, promotion: promo })) return;
+
+      if (this.currentView === 'review-overview') {
+        this.switchView('review-walkthrough');
+      }
+
       if (!this.isTrialMode) {
         this.isTrialMode = true;
         this.trialBaseIndex = this.currentMoveIndex;
@@ -1995,27 +2135,46 @@ class ChessTrainerApp {
         this.trialMoves = [];
       }
 
-      // 1. Search best legal move before playing the trial move
+      // 1. Search best legal move before playing the trial move (Rust WASM primary, JS fallback)
       const baseChess = new Chess(this.chess.fen());
       const movingSide = baseChess.turn();
       const prevFen = baseChess.fen();
-      const legalMoves = baseChess.moves({ verbose: true });
       let bestEval = (movingSide === 'w') ? -999999 : 999999;
       let bestCandidate = null;
 
-      for (const lm of legalMoves) {
-        baseChess.move(lm);
-        const testCp = GameReviewManager.evaluateTactical(baseChess);
-        baseChess.undo();
-        if (movingSide === 'w') {
-          if (testCp > bestEval) { bestEval = testCp; bestCandidate = lm; }
-        } else {
-          if (testCp < bestEval) { bestEval = testCp; bestCandidate = lm; }
+      const rustBest = GameReviewManager._rustAnalyzeBestTwo ? GameReviewManager._rustAnalyzeBestTwo(prevFen, 2) : null;
+      if (rustBest && rustBest.bestFrom && rustBest.bestTo) {
+        bestEval = rustBest.bestCp;
+        bestCandidate = { from: rustBest.bestFrom, to: rustBest.bestTo, promotion: rustBest.bestPromo || undefined };
+      } else {
+        const legalMoves = baseChess.moves({ verbose: true });
+        for (const lm of legalMoves) {
+          baseChess.move(lm);
+          const testCp = GameReviewManager.evaluateTactical(baseChess);
+          baseChess.undo();
+          if (movingSide === 'w') {
+            if (testCp > bestEval) { bestEval = testCp; bestCandidate = lm; }
+          } else {
+            if (testCp < bestEval) { bestEval = testCp; bestCandidate = lm; }
+          }
         }
       }
 
       const move = this.chess.move({ from, to, promotion: promo });
       if (!move) return;
+
+      // Play authentic move audio feedback
+      if (move.san.includes('#') || move.san.includes('+')) {
+        chessAudio.playCheck();
+      } else if (move.san === 'O-O' || move.san === 'O-O-O') {
+        chessAudio.playCastle();
+      } else if (move.san.includes('=')) {
+        chessAudio.playPromote();
+      } else if (move.captured) {
+        chessAudio.playCapture();
+      } else {
+        chessAudio.playMove();
+      }
 
       // 2. Tactical Evaluation for the trial move
       const cp = GameReviewManager.evaluateTactical(this.chess);
@@ -2168,7 +2327,26 @@ class ChessTrainerApp {
 
       const coachText = document.getElementById('walkthroughCoachText');
       if (coachText) {
-        if (isBook) {
+        if (this.isRetryMode) {
+          const matchedBest = this._retryExpectedBest && move.from === this._retryExpectedBest.from && move.to === this._retryExpectedBest.to;
+          const isGoodRetry = matchedBest || ['brilliant', 'great', 'best', 'good', 'solid'].includes(classification.type);
+          if (isGoodRetry) {
+            this.isRetryMode = false;
+            if (pillTag) {
+              pillTag.innerHTML = `<span class="badge-tag badge-best">★</span> Chính xác! ${formatSanWithSymbol(move.san, movingSide)}`;
+            }
+            coachText.innerHTML = `
+              🎉 Tuyệt vời! <strong>${formatSanWithSymbol(move.san, movingSide)}</strong> là phương án xử lý chính xác ở thế cờ này.<br>
+              <span class="sub-commentary">Nhấn <strong>"▶ Quay lại"</strong> để tiếp tục xem lại ván cờ.</span>
+            `;
+            this.showToast(`✓ Chính xác! ${move.san} là nước đi tối ưu!`, 'success', 2800);
+          } else {
+            coachText.innerHTML = `
+              Chưa phải nước tối ưu nhất — hãy kéo thử quân khác hoặc xem mũi tên xanh gợi ý!<br>
+              <span class="sub-commentary">Nhấn <strong>"▶ Quay lại"</strong> để quay về ván đấu chính.</span>
+            `;
+          }
+        } else if (isBook) {
           coachText.innerHTML = `là một nước đi như sách giáo khoa`;
           if (this.voiceEnabled) {
             this.speakCommentary(`${move.san}. A standard textbook opening move.`);
@@ -2535,7 +2713,11 @@ class ChessTrainerApp {
   }
 
   returnFromTrialMode() {
+    const retryTarget = this._retryFailedIndex;
     this.isTrialMode = false;
+    this.isRetryMode = false;
+    this._retryFailedIndex = null;
+    this._retryExpectedBest = null;
     this.isShowingBestMove = false;
     this.trialMoves = [];
     if (this.board) this.board.squareHighlights = {};
@@ -2554,7 +2736,9 @@ class ChessTrainerApp {
       btnReturn.classList.remove('btn-return-dark-wide');
     }
 
-    const targetIdx = (this.trialBaseIndex !== undefined && this.trialBaseIndex !== null) ? this.trialBaseIndex : this.currentMoveIndex;
+    const targetIdx = (retryTarget !== undefined && retryTarget !== null)
+      ? retryTarget
+      : ((this.trialBaseIndex !== undefined && this.trialBaseIndex !== null) ? this.trialBaseIndex : this.currentMoveIndex);
     this.jumpToMove(targetIdx);
   }
 

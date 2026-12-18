@@ -2787,4 +2787,210 @@ body.dark-theme {
   }
 }
 
+/* ============================================================
+   BOARD THEMES (CHESS.COM 1:1 DYNAMIC CUSTOM PROPERTIES)
+   ============================================================ */
+body[data-board-theme="green"] {
+  --square-light: #ebecd0;
+  --square-dark: #739552;
+}
+
+body[data-board-theme="wood"] {
+  --square-light: #f0d9b5;
+  --square-dark: #b58863;
+}
+
+body[data-board-theme="blue"] {
+  --square-light: #dee3e6;
+  --square-dark: #8ca2ad;
+}
+
+body[data-board-theme="walnut"] {
+  --square-light: #edd6b0;
+  --square-dark: #9a6c48;
+}
+
+/* ============================================================
+   RETRY MISTAKE BUTTON & CLICKABLE BREAKDOWN STATS
+   ============================================================ */
+.btn-retry {
+  background: linear-gradient(180deg, #e58f24 0%, #c87414 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: 0 3px 0 #935309;
+  transition: transform 0.1s ease, filter 0.15s ease;
+  flex: 1;
+  min-width: 96px;
+}
+
+.btn-retry:hover {
+  filter: brightness(1.08);
+}
+
+.btn-retry:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 #935309;
+}
+
+.col-stat.clickable-stat {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+}
+
+.col-stat.clickable-stat:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  text-decoration: underline;
+  transform: scale(1.08);
+}
+
+/* ============================================================
+   SETTINGS & EXPORT MODAL
+   ============================================================ */
+.settings-modal-card {
+  width: 420px;
+  max-width: 92vw;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #262421;
+  border: 1px solid #3f3b35;
+  border-radius: 12px;
+  padding: 20px;
+  color: #ffffff;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #383530;
+}
+
+.settings-modal-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #bababa;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.theme-swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.theme-swatch-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #302e2b;
+  color: #e5e5e5;
+  border: 1px solid #44403b;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.theme-swatch-btn:hover {
+  background: #3b3934;
+}
+
+.theme-swatch-btn.active {
+  border-color: #81b64c;
+  background: rgba(129, 182, 76, 0.16);
+  color: #ffffff;
+}
+
+.theme-swatch-preview {
+  width: 22px;
+  height: 22px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  flex-shrink: 0;
+}
+
+.settings-select {
+  width: 100%;
+  padding: 9px 12px;
+  background: #302e2b;
+  color: #ffffff;
+  border: 1px solid #44403b;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.settings-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  background: #302e2b;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.settings-toggle-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: #81b64c;
+  cursor: pointer;
+}
+
+.settings-export-row {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-settings-action {
+  flex: 1;
+  padding: 10px 12px;
+  background: #383530;
+  color: #ffffff;
+  border: 1px solid #4d4942;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.btn-settings-action:hover {
+  background: #48443d;
+}
+
+
 

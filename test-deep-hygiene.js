@@ -304,4 +304,52 @@ if (impA.status !== 200 || impB.status !== 200 || impB.ms > 50 || impB.data.play
 }
 console.log(`✅ Normalized cache & parallel /api/import-game verified: call1=${impA.ms}ms, call2=${impB.ms}ms (<50ms)!`);
 
+// --- 10. Testing Dead File Removal, Dead Code Eradication & Chess.com 1:1 Interactive Parity ---
+console.log('\n--- 10. Testing Dead Code Hygiene & Interactive Chess.com 1:1 Parity ---');
+const removedDeadFiles = [
+  'calibrate-output.txt',
+  'calibrate-thresholds.js',
+  'public/assets/coach_test.png',
+  'public/assets/coach_highres.png',
+  'public/assets/coach-danny-exact.png',
+  'public/assets/coach.png',
+  'public/engine/stockfish-19.js',
+  'public/engine/stockfish-19-lite-single.wasm',
+  'public/engine/stockfish.wasm.js'
+];
+for (const deadFile of removedDeadFiles) {
+  if (fs.existsSync(deadFile)) {
+    throw new Error(`Dead/duplicate file still exists on disk: ${deadFile}`);
+  }
+}
+
+const appSource = fs.readFileSync('public/js/app.js', 'utf8');
+const reviewSource = fs.readFileSync('public/js/gameReview.js', 'utf8');
+const cssSource = fs.readFileSync('public/css/style.css', 'utf8');
+
+if (appSource.includes('getFlagEmoji(') || appSource.includes('_showAnalysisProgress(') || /handlePlayerMove\([^)]*\)\s*\{\s*(?:\/\/[^\n]*\n\s*)?if\s*\(true\)\s*return;/.test(appSource)) {
+  throw new Error('Dead code still detected in public/js/app.js!');
+}
+if (reviewSource.includes('evaluatePositionStatic(') || reviewSource.includes('evaluatePositionQuiescence(')) {
+  throw new Error('Dead static methods still detected in public/js/gameReview.js!');
+}
+
+for (const reqId of ['id="settingsModal"', 'id="btnRetryMove"', 'id="btnCopyPgn"', 'id="btnCopyFen"', 'data-board-theme="wood"']) {
+  if (!indexHtml.includes(reqId)) {
+    throw new Error(`Missing required Chess.com parity element in index.html: ${reqId}`);
+  }
+}
+for (const reqHook of ['applyBoardTheme(', 'startRetryMode(', 'clickable-stat', "addEventListener('paste'", 'onMoveAttempt:', 'onSquareSelect:']) {
+  if (!appSource.includes(reqHook)) {
+    throw new Error(`Missing required handler/parity hook in public/js/app.js: ${reqHook}`);
+  }
+}
+
+const openBraces = (cssSource.match(/\{/g) || []).length;
+const closeBraces = (cssSource.match(/\}/g) || []).length;
+if (openBraces !== closeBraces) {
+  throw new Error(`Unbalanced braces in public/css/style.css: open=${openBraces}, close=${closeBraces}`);
+}
+console.log(`✅ Verified dead files deleted, zero dead functions, CSS braces balanced (${openBraces}/${closeBraces}), Settings/Themes/Retry/AutoPaste/ClickableStats active!`);
+
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

@@ -1629,15 +1629,6 @@ export class GameReviewManager {
     return seconds;
   }
 
-  // Static and Quiescence evaluation mapped to ultra-fast PeSTO
-  static evaluatePositionStatic(chess) {
-    return this.evaluatePeSTO(chess);
-  }
-
-  static evaluatePositionQuiescence(chess) {
-    return this.evaluatePeSTO(chess);
-  }
-
   // ============================================================
   // STOCKFISH-BASED ASYNC ANALYZER (Chess.com parity, depth 18)
   // Replaces PeSTO with true Stockfish evaluations per position.

@@ -8,7 +8,7 @@
   <title>Chess.com — Xem lại ván đấu (Game Review)</title>
   <link rel="icon" type="image/x-icon" href="/favicon.ico">
   <link rel="shortcut icon" href="/favicon.ico">
-  <link rel="stylesheet" href="/css/style.css?v=10.5">
+  <link rel="stylesheet" href="/css/style.css?v=10.6">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
@@ -338,6 +338,9 @@
 
         <!-- Action Buttons: Authentic Chess.com 3-Button Layout (Image 1 & 2) -->
         <div class="walkthrough-action-buttons" id="normalActionButtons">
+          <button id="btnRetryMove" class="btn-retry hidden" title="Thử lại nước cờ tốt hơn tại vị trí này (Phím R)">
+            ↻ Thử lại
+          </button>
           <button id="btnExplainMove" class="btn-explain" title="Giải thích chi tiết sai lầm và cơ hội">
             💡 Giải thích
           </button>
@@ -406,9 +409,78 @@
     </aside>
   </main>
 
+  <!-- Settings & Export Modal (Chess.com 1:1 Dark Theme Parity) -->
+  <div id="settingsModal" class="game-end-modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <div class="settings-modal-card">
+      <div class="settings-modal-header">
+        <span id="settingsModalTitle" class="settings-modal-title">⚙️ Cài đặt & Xuất ván đấu</span>
+        <button id="btnCloseSettingsModal" class="modal-close-btn" title="Đóng (Esc)">✕</button>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-label">Chủ đề bàn cờ</div>
+        <div class="theme-swatch-grid">
+          <button type="button" class="theme-swatch-btn active" data-board-theme="green">
+            <span class="theme-swatch-preview" style="background: linear-gradient(135deg, #ebecd0 50%, #739552 50%);"></span>
+            <span>Xanh Chess.com</span>
+          </button>
+          <button type="button" class="theme-swatch-btn" data-board-theme="wood">
+            <span class="theme-swatch-preview" style="background: linear-gradient(135deg, #f0d9b5 50%, #b58863 50%);"></span>
+            <span>Gỗ cổ điển</span>
+          </button>
+          <button type="button" class="theme-swatch-btn" data-board-theme="blue">
+            <span class="theme-swatch-preview" style="background: linear-gradient(135deg, #dee3e6 50%, #8ca2ad 50%);"></span>
+            <span>Xanh giải đấu</span>
+          </button>
+          <button type="button" class="theme-swatch-btn" data-board-theme="walnut">
+            <span class="theme-swatch-preview" style="background: linear-gradient(135deg, #edd6b0 50%, #9a6c48 50%);"></span>
+            <span>Gỗ óc chó</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="settings-section">
+        <label class="settings-section-label" for="selectEngineDepth">Độ sâu phân tích Stockfish 19</label>
+        <select id="selectEngineDepth" class="settings-select">
+          <option value="12">Nhanh (Depth 12)</option>
+          <option value="18" selected>Chuẩn Chess.com CAPS2 (Depth 18)</option>
+          <option value="20">Chuyên sâu (Depth 20)</option>
+        </select>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-label">Tùy chọn hiển thị & âm thanh</div>
+        <label class="settings-toggle-row">
+          <span>Âm thanh nước cờ</span>
+          <input type="checkbox" id="toggleSoundEffects" checked>
+        </label>
+        <label class="settings-toggle-row">
+          <span>Giọng đọc Coach Danny</span>
+          <input type="checkbox" id="toggleCoachVoice" checked>
+        </label>
+        <label class="settings-toggle-row">
+          <span>Hiển thị mũi tên gợi ý</span>
+          <input type="checkbox" id="toggleShowArrows" checked>
+        </label>
+        <label class="settings-toggle-row">
+          <span>Tự động phân tích khi dán link</span>
+          <input type="checkbox" id="toggleAutoPaste" checked>
+        </label>
+      </div>
+
+      <div class="settings-section">
+        <div class="settings-section-label">Xuất ván đấu</div>
+        <div class="settings-export-row">
+          <button type="button" id="btnCopyPgn" class="btn-settings-action">📋 Sao chép PGN</button>
+          <button type="button" id="btnCopyFen" class="btn-settings-action">📐 Sao chép FEN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Global Toast Notification Container (Chess.com 1:1 Parity) -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <script type="module" src="/js/app.js?v=10.5"></script>
+  <script type="module" src="/js/app.js?v=10.6"></script>
 </body>
 </html>
