@@ -1491,7 +1491,8 @@ export class GameReviewManager {
   // Chess.com Game Rating anchored on each player's own rating & expected accuracy curve
   static calculatePerformanceRating(playerElo, accuracy) {
     const elo = Number(playerElo) || 1500;
-    const acc = Math.max(0, Math.min(100, parseFloat(accuracy) || 50));
+    const rawAcc = parseFloat(accuracy);
+    const acc = Math.max(0, Math.min(100, Number.isFinite(rawAcc) ? rawAcc : 50));
     const expectedAcc = Math.min(96, Math.max(66, 62 + elo * 0.0085));
     const diff = acc - expectedAcc;
     const scale = diff >= 0 ? 18 : (elo >= 1800 ? 19 : 25);

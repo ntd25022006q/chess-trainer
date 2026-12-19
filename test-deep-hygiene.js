@@ -423,6 +423,17 @@ if (!logoSvgSource.includes('pawnHeadGrad') || logoSvgSource.includes('chesscom-
 if (appSource.includes('parseFloat(winChance) || 50') || !appSource.includes('Number.isFinite(parsedWin)')) {
   throw new Error('updateEvalBarDisplay must guard winChance=0 with Number.isFinite instead of falsy || 50!');
 }
-console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), Logistic curve, bound filtering, depth-deduped MultiPV=2, parallel pool, root JSON cleanup & SF cache v4 verified!`);
+const perfZero = GameReviewManager.calculatePerformanceRating(1000, 0);
+const perfFifty = GameReviewManager.calculatePerformanceRating(1000, 50);
+if (perfZero >= perfFifty) {
+  throw new Error(`calculatePerformanceRating treated 0% accuracy as falsy: 0%=${perfZero}, 50%=${perfFifty}`);
+}
+if (appSource.includes('endGameSubActions') || appSource.includes('bestMoveSuggestionRow')) {
+  throw new Error('app.js still references dead DOM IDs (endGameSubActions / bestMoveSuggestionRow)!');
+}
+if (!appSource.includes('_lastImportMetadata') || !appSource.includes("p.textContent = rev.vi || rev.en") || !appSource.includes("resultInfo.setAttribute('title'")) {
+  throw new Error('app.js missing live depth re-analysis metadata preservation or safe DOM textContent rendering!');
+}
+console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), Logistic curve, bound filtering, depth-deduped MultiPV=2, parallel pool, falsy 0% fix, dead DOM cleanup & SF cache v4 verified!`);
 
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

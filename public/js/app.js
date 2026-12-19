@@ -314,7 +314,12 @@ class ChessTrainerApp {
     document.getElementById('selectEngineDepth')?.addEventListener('change', (e) => {
       this.settings.engineDepth = parseInt(e.target.value, 10) || 18;
       this.saveSettings();
-      this.showToast(`Đã đặt độ sâu Stockfish 19: Depth ${this.settings.engineDepth}`, 'info', 2500);
+      if (this.currentGame?.pgn) {
+        this.showToast(`Đang phân tích lại với Stockfish 19 (Depth ${this.settings.engineDepth})...`, 'info', 2800);
+        this.startStockfishRefinement(this.currentGame.pgn, this._lastImportMetadata || { players: this.currentGame.players });
+      } else {
+        this.showToast(`Đã đặt độ sâu Stockfish 19: Depth ${this.settings.engineDepth}`, 'info', 2500);
+      }
     });
 
     const bindSettingToggle = (id, key) => {
@@ -1370,7 +1375,17 @@ class ChessTrainerApp {
     resultRow.className = 'walkthrough-move-row walkthrough-result-row';
     resultRow.style.fontWeight = '800';
     resultRow.style.color = '#81b64c';
-    resultRow.innerHTML = `<span class="walkthrough-result-info" title="${translatedTerm}"><span class="result-text">${gameResult}</span> <span class="info-circle-icon">ⓘ</span></span>`;
+    const resultInfo = document.createElement('span');
+    resultInfo.className = 'walkthrough-result-info';
+    resultInfo.setAttribute('title', translatedTerm);
+    const resultText = document.createElement('span');
+    resultText.className = 'result-text';
+    resultText.textContent = gameResult;
+    const infoIcon = document.createElement('span');
+    infoIcon.className = 'info-circle-icon';
+    infoIcon.textContent = 'ⓘ';
+    resultInfo.append(resultText, ' ', infoIcon);
+    resultRow.appendChild(resultInfo);
     listEl.appendChild(resultRow);
   }
 
@@ -1434,7 +1449,6 @@ class ChessTrainerApp {
 
     const normalBtns = document.getElementById('normalActionButtons');
     const shareContainer = document.getElementById('endGameShareContainer');
-    const subActions = document.getElementById('endGameSubActions');
 
     // 3. Highlight Last Move & Badges
     if (index > 0) {
@@ -1498,13 +1512,14 @@ class ChessTrainerApp {
         const coachText = document.getElementById('walkthroughCoachText');
         if (coachText) {
           if (rev.badgeClass === 'badge-best' && (!rev.vi || rev.vi.includes('nước tốt nhất'))) {
-            coachText.innerHTML = '';
-          } else if (rev.vi) {
-            coachText.innerHTML = `<p class="coach-speech-main">${rev.vi}</p>`;
-          } else if (rev.en) {
-            coachText.innerHTML = `<p class="coach-speech-main">${rev.en}</p>`;
+            coachText.replaceChildren();
+          } else if (rev.vi || rev.en) {
+            const p = document.createElement('p');
+            p.className = 'coach-speech-main';
+            p.textContent = rev.vi || rev.en;
+            coachText.replaceChildren(p);
           } else {
-            coachText.innerHTML = '';
+            coachText.replaceChildren();
           }
         }
 
@@ -1552,8 +1567,6 @@ class ChessTrainerApp {
     } else {
       const btnRetry = document.getElementById('btnRetryMove');
       if (btnRetry) btnRetry.classList.add('hidden');
-      const bestRow = document.getElementById('bestMoveSuggestionRow');
-      if (bestRow) bestRow.classList.add('hidden');
 
       const initClk = this.getInitialClock();
       if (whiteClockEl) whiteClockEl.textContent = initClk;
@@ -1605,12 +1618,10 @@ class ChessTrainerApp {
     if (isAtEnd) {
       if (normalBtns) normalBtns.classList.add('hidden');
       if (shareContainer) shareContainer.classList.remove('hidden');
-      if (subActions) subActions.classList.remove('hidden');
       this.showGameEndModal();
     } else {
       if (normalBtns) normalBtns.classList.remove('hidden');
       if (shareContainer) shareContainer.classList.add('hidden');
-      if (subActions) subActions.classList.add('hidden');
       this.hideGameEndModal();
     }
 
@@ -1823,7 +1834,8 @@ class ChessTrainerApp {
       }
 
       // Step 2: Background Stockfish 19 Deep Refinement (Zero screen blocking)
-      this.startStockfishRefinement(data.pgn, { accuracies: data.accuracies, players: data.players });
+      this._lastImportMetadata = { accuracies: data.accuracies, players: data.players };
+      this.startStockfishRefinement(data.pgn, this._lastImportMetadata);
     } catch (err) {
       this.showToast(`Lỗi nạp link: ${err.message}`, 'error', 4500);
     } finally {
@@ -1866,6 +1878,7 @@ class ChessTrainerApp {
 
   // Non-blocking background Stockfish 19 deep refinement
   startStockfishRefinement(pgn, metadata = {}) {
+    this._lastImportMetadata = metadata;
     const sessionId = ++this._sfSessionId;
     const engineDepth = this.settings?.engineDepth || metadata.depth || 18;
     const baseKey = this.currentGame?.gameId ? String(this.currentGame.gameId) : pgn.slice(0, 120);

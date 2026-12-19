@@ -833,12 +833,17 @@ body.dark-theme {
 .icon-btn {
   background: transparent;
   border: none;
+  color: #c7c5c2;
   font-size: 15px;
   cursor: pointer;
-  opacity: 0.7;
+  opacity: 0.85;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 0.15s, opacity 0.15s;
 }
 
-.icon-btn:hover { opacity: 1; }
+.icon-btn:hover { color: #ffffff; opacity: 1; }
 
 /* Coach Summary Speech Box (Screenshot 1) */
 .coach-speech-card {
@@ -2474,6 +2479,11 @@ body.dark-theme {
   box-shadow: 0 1px 0 #588232;
 }
 
+.walkthrough-result-row {
+  grid-template-columns: 1fr;
+  padding: 6px 8px;
+}
+
 .walkthrough-result-info {
   display: inline-flex;
   align-items: center;
@@ -2481,6 +2491,7 @@ body.dark-theme {
   cursor: help;
   color: #81b64c;
   font-size: 14px;
+  white-space: nowrap;
 }
 
 .walkthrough-result-info .info-icon {

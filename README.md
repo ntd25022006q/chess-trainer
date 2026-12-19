@@ -33,31 +33,45 @@ flowchart LR
   - Viết thuần Rust không phụ thuộc crate ngoài (`opt-level = 3`, `lto = true`, `wasm32-unknown-unknown`), kích thước siêu gọn **~46.7 KB**.
   - Cung cấp bộ sinh nước đi hợp lệ FIDE đầy đủ (nhập thành, bắt tốt qua đường, phong cấp), hàm đánh giá **PeSTO Tapered MG/EG**, tìm 2 nước tối ưu (`analyze_best_two_from_fen`) và tìm kiếm tĩnh chiến thuật **Alpha-Beta Quiescence** sắp xếp MVV-LVA (`quiescence_from_fen`, `analyze_best_two_tactical_from_fen`).
   - Giao tiếp zero-allocation qua vùng đệm tuyến tính `IO_BUF` 4KB, đạt tốc độ **nhanh hơn 49.9 lần** so với bản JS thuần khi chấm toàn bộ nước đi hợp lệ ván 42-ply (`8.19ms` vs `408.16ms`) với sai số **0/42 ply** (`evalMismatches = 0`).
-- **Stockfish 19 Lite WASM (NNUE)**:
-  - Chạy nền qua Web Worker với MultiPV=2, tính **WDL Win Chance** trực tiếp theo công thức Stockfish NNUE của Chess.com: $\text{Win\%} = \frac{W + 0.5 \cdot D}{10}$, dự phòng Sigmoid $\text{WinChance}(cp) = 50 + 50 \cdot \left(\frac{2}{1 + e^{-0.00368208 \cdot cp}} - 1\right)$ giữ chính xác 2 chữ số thập phân.
+- **Stockfish 19 Lite WASM (NNUE) — Parallel Web Worker Pool**:
+  - Chạy nền qua pool nhiều Web Worker (`evaluateBatchAsync`) với `MultiPV=2`, lọc bỏ giá trị `lowerbound`/`upperbound`, gom cặp PV theo đúng độ sâu (`_extractBestTwoFromDepths`), đồng bộ lệnh `stop` + `isready` trước mỗi thế cờ.
+  - Tính **điểm kỳ vọng Logistic chuẩn Chess.com** (`StockfishEngine.cpToWinChance`): $\text{WinChance}(cp) = 50 + 50 \cdot \left(\frac{2}{1 + e^{-0.00368208 \cdot cp}} - 1\right)$ (ép `[5%, 95%]` cho thế cờ thường, `0%/100%` khi có chiếu hết bắt buộc), khắc phục hiện tượng bão hòa WDL của Stockfish 3500 Elo.
+  - Khi ván đấu có `accuracies` chính thức từ Chess.com, ứng dụng giữ nguyên số liệu gốc; trường hợp phân tích PGN ngoài, công thức dự phòng được hiệu chuẩn trên 5 ván thực tế (`103.1668 * exp(-0.16 * loss) - 3.1669`, trung bình cộng không trọng số, Leave-One-Game-Out CV RMSE `7.54`).
   - Khắc phục triệt để API `chess.js v1.4.0` (`isCheckmate()`, `inCheck()`), sửa thuật toán phát hiện đòn **Fork** (lật lượt FEN sau nước đi), **Pin / Skewer / Discovered Attack** (kiểm tra đúng trục Tượng/Xe/Hậu), và xử lý chiếu hết `mateInWhite` chính xác.
 
-### 2. 🎯 Phân Loại 10 Hạng Mục & Trợ Lý Coach Danny
-| Ký Hiệu | Phân Loại | Điều Kiện Chuẩn CAPS2 WinDrop |
+### 2. 🎯 Phân Loại 11 Hạng Mục (Expected Points V2) & Trợ Lý Coach Danny
+| Ký Hiệu | Phân Loại | Điều Kiện (`WinDrop` Expected Points V2) |
 | :--- | :--- | :--- |
-| `!!` | **Thiên tài (Brilliant)** | Thí quân thực thụ + Nước tốt nhất + Giữ ưu thế thắng ($\text{currWin} \ge 60\%$) |
+| `!!` | **Thiên tài (Brilliant)** | Thí quân thực thụ + Nước tốt nhất + Giữ ưu thế |
 | `!` | **Tuyệt (Great)** | Nước duy nhất cứu ván / thắng cuộc (chênh lệch nước thứ 2 lớn) |
-| `📖` | **Chủ đề sách (Book)** | Nằm trong cây khai cuộc lý thuyết chuẩn (`ECO_CATALOG` & `OPENING_BOOK`) |
-| `★` | **Tốt nhất (Best)** | Trùng khớp phương án tối ưu của Engine ($\Delta \le 1.5\%$) |
-| `👍` | **Tuyệt vời (Good)** | Sụt giảm cực nhỏ ($\Delta \le 2.5\%$) |
-| `✓` | **Tốt (Solid)** | An toàn ($2.5\% < \Delta < 4.0\%$) |
-| `?!` | **Không chính xác (Inaccuracy)** | Suy giảm nhẹ ($4.0\% \le \Delta < 10.0\%$) |
+| `!?` | **Khó nhằn (Interesting)** | Nước cờ sắc bén / gây khó dễ cho đối thủ |
+| `📖` | **Chủ đề sách (Book)** | Nằm trong cây khai cuộc lý thuyết theo thế cờ (`getBookMoves`) |
+| `★` | **Tốt nhất (Best)** | Trùng phương án tối ưu của Engine hoặc nước chiếu hết (`#`) |
+| `👍` | **Tuyệt vời (Good)** | Sụt giảm cực nhỏ |
+| `✓` | **Tốt (Solid)** | An toàn ($\Delta < 5.0\%$) |
+| `?!` | **Không chính xác (Inaccuracy)** | Suy giảm nhẹ ($5.0\% \le \Delta < 10.0\%$) |
 | `?` | **Sai lầm (Mistake)** | Mất ưu thế đáng kể ($10.0\% \le \Delta < 20.0\%$) |
-| `✕` | **Bỏ lỡ (Miss)** | Đang thắng ($\text{prevWin} \ge 60\%$) nhưng bỏ lỡ ($\Delta \ge 20.0\%$) |
+| `✕` | **Bỏ lỡ (Miss)** | Đang thắng nhưng bỏ lỡ chiến thắng hoặc bỏ lỡ chiếu hết bắt buộc (`missedMate`) |
 | `??` | **Sai lầm ngớ ngẩn (Blunder)** | Mất quân nặng hoặc đảo chiều thế trận ($\Delta \ge 20.0\%$) |
 
-- **Mũi tên trực quan 1:1 Chess.com**: Sai lầm hiện mũi tên xanh lá chỉ nước tốt nhất; nước Thiên tài `!!` hiện mũi tên cam (`#f59e0b`) chỉ phản đòn ăn vào ô thí quân.
+- **Mũi tên & đồ họa chuẩn Chess.com**: Chỉ vẽ mũi tên xanh lá chỉ nước tốt nhất khi gặp lỗi (`?!`, `?`, `✕`, `??`) và mũi tên cam (`#f59e0b`) cho đòn thí quân `!!`; **mũi tên chữ L 90° chuẩn cho quân Mã**, loại bỏ chấm tròn trung gian; logo SVG bàn cờ trong suốt (Quân Tốt xanh 3D + chữ trắng `Chess.com`).
+- **Tương tác bàn cờ & công cụ phân tích**:
+  - **Vẽ chú thích chuột phải** (`userArrows`, `userHighlights`, hỗ trợ phím `Shift`/`Alt`/`Ctrl` đổi màu).
+  - **Thử lại nước lỗi** (`#btnRetryMove`, phím `R`) và **biểu đồ Eval có tooltip di chuột** (`#chartHoverTooltip`).
+  - **Xếp hạng ván cờ (`Game Rating`)**: Neo theo Elo thực của từng kỳ thủ (`calculatePerformanceRating`), xử lý an toàn trường hợp độ chính xác `0%`.
+  - **Hộp cài đặt (`#settingsModal`)**: 4 chủ đề bàn cờ (`green`, `wood`, `blue`, `walnut`), chọn độ sâu Stockfish (`12 / 18 / 20`) tự động phân tích lại ván hiện tại, bật/tắt âm thanh/giọng đọc/mũi tên/tự dán PGN, sao chép PGN/FEN và xóa cache Stockfish 19.
+  - **Tự động nhận diện dán PGN / URL** (`autoPaste`) để phân tích ngay.
 
-### 3. ⚡ Đồng Bộ Realtime Từ Chess.com (`Live Sync`)
+### 3. ⚡ Tốc Độ Tải, Nén Gzip & Cache Phân Tầng
+- **Nén Gzip** trong `server.js` (mức 6) giúp giảm dung lượng truyền tải JS/CSS/HTML.
+- **Cache phân tầng**: `public, max-age=86400, immutable` cho tài nguyên nhị phân tĩnh (`.wasm`, `.svg`, `.png`, `.jpg`, `.ico`, `.woff2`) và `no-store` cho `.js`, `.css`, `.html` để không bao giờ kẹt giao diện cũ.
+- **Cache Stockfish 19 bền vững (`localStorage`: `deepchess_sf_cache_v4`)**: Nạp lại tức thì các ván đã phân tích, có nút `#btnClearSfCache` để xóa thủ công.
+
+### 4. ⚡ Đồng Bộ Realtime Từ Chess.com (`Live Sync`)
 - Nút **Live** trên thanh điều hướng kết nối **Server-Sent Events** (`/api/chesscom/realtime/stream`) giữ nhịp trạng thái động cơ + Daily Puzzle từ Chess.com.
 - Bấm **Live** để kéo tức thì ván đấu mới nhất vừa kết thúc trên Chess.com của kỳ thủ đang xem (hoặc kỳ thủ gõ vào ô tìm kiếm như `hikaru`, `magnuscarlsen`, `vickyntd`).
 
-### 4. 📱 Tối Ưu Toàn Diện Desktop & Mobile Touch
+### 5. 📱 Tối Ưu Toàn Diện Desktop & Mobile Touch
 - **Mobile Touch Drag-and-Drop**: Hỗ trợ kéo-thả quân cờ bằng cảm ứng (`touchstart` / `touchmove` / `touchend` + bóng quân cờ `touch-drag-ghost` bám ngón tay) và chặn cuộn trang khi thao tác bàn cờ (`touch-action: none`).
 - **Responsive Co Dãn Đồng Bộ**: Thanh điều hướng `.chesscom-top-nav`, bàn cờ `--board-size`, thanh Eval Bar và thẻ kỳ thủ co dãn khít màn hình từ Desktop rộng, cửa sổ chia đôi (861px–1100px) đến điện thoại nhỏ (`<= 580px`), nút bấm đạt chuẩn vùng chạm tối thiểu `44px` và hỗ trợ `viewport-fit=cover` cho tai thỏ/Dynamic Island.
 
@@ -110,7 +124,7 @@ Copy-Item "target\wasm32-unknown-unknown\release\chess_pesto.wasm" "..\public\en
 ```powershell
 cd chess-trainer
 
-# 1. Bộ kiểm thử chính (25 phần: DOM, API, Stockfish 19 NNUE, 10 phân loại, Parity ván GM)
+# 1. Bộ kiểm thử chính (25 phần: DOM, API, Stockfish 19 NNUE, phân loại nước đi, Parity ván GM)
 node test-suite.js
 
 # 2. Kiểm toán giao diện & biên lỗi khắt khe (4 phần: Toast, thuần Việt, Error 400, CSS)
@@ -119,6 +133,6 @@ node test-judge-extreme.js
 # 3. Phân tích đa ván đấu & đòn chiến thuật (7 phần: Fork, Skewer, Outpost, 120-ply)
 node test-multi-game-analysis.js
 
-# 4. Kiểm thử vệ sinh mã nguồn, rò rỉ bộ nhớ, Rust WASM parity & Mobile UX
+# 4. Kiểm thử vệ sinh mã nguồn, Gzip, cache phân tầng, Logistic curve, Rust WASM parity & Mobile UX
 node test-deep-hygiene.js
 ```
