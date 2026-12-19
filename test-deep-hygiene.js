@@ -385,7 +385,7 @@ const fetchHeadersAndBody = (pathName, acceptGzip = false) => new Promise((resol
   req.end();
 });
 
-const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.9', true);
+const appGzipRes = await fetchHeadersAndBody('/js/app.js?v=10.10', true);
 const svgCacheRes = await fetchHeadersAndBody('/assets/chesscom-logo.svg', true);
 const wasmCacheRes = await fetchHeadersAndBody('/engine/stockfish.wasm', true);
 
@@ -408,8 +408,8 @@ for (const junkJson of ['game_173033536202.json', 'game_184609437048.json', 'gam
 if (!engineSource.includes('cpToWinChance') || engineSource.includes('wdlMatch') || !engineSource.includes('lowerbound') || !engineSource.includes('_extractBestTwoFromDepths') || !engineSource.includes('evaluateBatchAsync')) {
   throw new Error('engine.js missing Logistic expected-points, lowerbound filter, depth-deduped MultiPV=2, or parallel review pool!');
 }
-if (!appSource.includes('deepchess_sf_cache_v3') || !indexHtml.includes('id="btnClearSfCache"')) {
-  throw new Error('Missing persistent Stockfish 19 cache v3 or clear button!');
+if (!appSource.includes('deepchess_sf_cache_v4') || !indexHtml.includes('id="btnClearSfCache"')) {
+  throw new Error('Missing persistent Stockfish 19 cache v4 or clear button!');
 }
 if (!chartSource.includes('chartHoverTooltip') || !boardSource.includes('userArrows') || !boardSource.includes('contextmenu')) {
   throw new Error('Missing Eval Chart hover tooltip or right-click board annotations!');
@@ -423,6 +423,6 @@ if (!logoSvgSource.includes('pawnHeadGrad') || logoSvgSource.includes('chesscom-
 if (appSource.includes('parseFloat(winChance) || 50') || !appSource.includes('Number.isFinite(parsedWin)')) {
   throw new Error('updateEvalBarDisplay must guard winChance=0 with Number.isFinite instead of falsy || 50!');
 }
-console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), Logistic curve, bound filtering, depth-deduped MultiPV=2, parallel pool, root JSON cleanup & SF cache v3 verified!`);
+console.log(`✅ Gzip verified on /js/app.js (${appGzipRes.buf.length}B compressed), Logistic curve, bound filtering, depth-deduped MultiPV=2, parallel pool, root JSON cleanup & SF cache v4 verified!`);
 
 console.log('\n=== ALL DEEP HYGIENE, MEMORY & EDGE-CASE TESTS PASSED 100%! ===');

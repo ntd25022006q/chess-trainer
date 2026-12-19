@@ -1,9 +1,9 @@
 import { Chess } from '../lib/chess.js';
-import { StockfishEngine } from './engine.js?v=10.9';
-import { ChessBoardUI } from './board.js?v=10.9';
-import { chessAudio } from './audio.js?v=10.9';
-import { AdvantageChart } from './chart.js?v=10.9';
-import { GameReviewManager } from './gameReview.js?v=10.9';
+import { StockfishEngine } from './engine.js?v=10.10';
+import { ChessBoardUI } from './board.js?v=10.10';
+import { chessAudio } from './audio.js?v=10.10';
+import { AdvantageChart } from './chart.js?v=10.10';
+import { GameReviewManager } from './gameReview.js?v=10.10';
 
 export function formatSanWithSymbol(san, color = 'w') {
   if (!san) return '';
@@ -346,7 +346,7 @@ class ChessTrainerApp {
 
     document.getElementById('btnClearSfCache')?.addEventListener('click', () => {
       this._sfReviewCache?.clear();
-      try { localStorage.removeItem('deepchess_sf_cache_v3'); } catch {}
+      try { localStorage.removeItem('deepchess_sf_cache_v4'); } catch {}
       this.showToast('✓ Đã xóa cache phân tích Stockfish 19!', 'success');
     });
 
@@ -1429,7 +1429,6 @@ class ChessTrainerApp {
 
     const whiteClockEl = document.getElementById('whiteClockTime');
     const blackClockEl = document.getElementById('blackClockTime');
-    const evalFill = document.getElementById('evalFill');
     const evalTop = document.getElementById('evalScoreTop');
     const evalBottom = document.getElementById('evalScoreBottom');
 
@@ -1837,7 +1836,7 @@ class ChessTrainerApp {
 
   _loadPersistentSfCache(cacheKey) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v3');
+      const raw = localStorage.getItem('deepchess_sf_cache_v4');
       if (!raw) return null;
       const store = JSON.parse(raw);
       return (store && store.items && store.items[cacheKey]) ? store.items[cacheKey] : null;
@@ -1848,7 +1847,7 @@ class ChessTrainerApp {
 
   _savePersistentSfCache(cacheKey, refined) {
     try {
-      const raw = localStorage.getItem('deepchess_sf_cache_v3');
+      const raw = localStorage.getItem('deepchess_sf_cache_v4');
       const store = raw ? JSON.parse(raw) : { order: [], items: {} };
       if (!Array.isArray(store.order)) store.order = [];
       if (!store.items || typeof store.items !== 'object') store.items = {};
@@ -1861,7 +1860,7 @@ class ChessTrainerApp {
         const oldest = store.order.shift();
         if (oldest) delete store.items[oldest];
       }
-      localStorage.setItem('deepchess_sf_cache_v3', JSON.stringify(store));
+      localStorage.setItem('deepchess_sf_cache_v4', JSON.stringify(store));
     } catch {}
   }
 
